@@ -716,7 +716,12 @@ function TicketList({
                 // column blank even though the seller is right there on the
                 // line — Tony 2026-07-28.
                 if (it.kind !== 'service' && it.kind !== 'gift_card_sale') continue;
-                const key = (it.staff1Id ?? '') + '|' + (it.staff1Name ?? '');
+                // One name per assignment, matching the count badge: a tech
+                // assigned again later (new queue entry) is listed again, in
+                // service order. Services from one assignment share the queue
+                // entry before `#svcN`, so they list the name once.
+                const assignment = it.kind === 'service' && it.queueEntryId ? it.queueEntryId.split('#')[0] : '';
+                const key = (it.staff1Id ?? '') + '|' + (it.staff1Name ?? '') + '|' + assignment;
                 if (seen.has(key) || !it.staff1Name) continue;
                 seen.add(key);
                 list.push({ id: it.staff1Id ?? '', name: it.staff1Name, color: it.staff1Color });
@@ -726,7 +731,7 @@ function TicketList({
               }
               if (list.length === 0) return <span className="text-gray-300">—</span>;
               return list.map((s, i) => (
-                <span key={s.id || s.name + i} className="inline-flex items-center gap-1 min-w-0">
+                <span key={(s.id || s.name) + '-' + i} className="inline-flex items-center gap-1 min-w-0">
                   <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: s.color }} />
                   <span className="truncate">{s.name}</span>
                 </span>
