@@ -18,7 +18,7 @@
 // parseDollarsToCents on blur.
 
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import { Gift, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import {
   computeLineExt,
@@ -3218,7 +3218,7 @@ export default function TicketModal({
                     </select>
                     <button onClick={() => { void openGiftModal(); }}
                       className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-pink-300 bg-pink-50 text-pink-800 hover:bg-pink-100 hover:border-pink-400 font-mono text-base font-semibold transition-colors">
-                      <Plus size={16} /> GIFT
+                      <Plus size={16} /> <Gift size={18} /> GIFT
                     </button>
                   </div>
                 )}
