@@ -738,12 +738,19 @@ function TicketList({
               <>
                 <span className="flex-shrink-0 w-7 h-7 rounded-full border-2 border-red-500 text-red-600 font-mono text-base font-bold flex items-center justify-center">
                   {(() => {
-                    // One ticket expected per manicurist, not per service: 3
-                    // techs on 4 services is 3. Lines with no staff yet fall
-                    // back to counting the line itself.
+                    // One ticket per assignment. Services a tech was given in
+                    // one assignment share a queue entry (`<id>#svc0`,
+                    // `<id>#svc1`) and count once; a tech assigned again later
+                    // for another service (new queue entry) counts again.
+                    // Lines with no queue entry fall back to one per tech, and
+                    // lines with no staff yet count on their own.
                     const svc = t.items.filter((i) => i.kind === 'service');
-                    const staff = new Set(svc.map((i, idx) => i.staff1Id || i.staff1Name || `line-${idx}`));
-                    return staff.size;
+                    const keys = new Set(svc.map((i, idx) => {
+                      const tech = i.staff1Id || i.staff1Name || `line-${idx}`;
+                      const assignment = i.queueEntryId ? i.queueEntryId.split('#')[0] : '';
+                      return `${tech}|${assignment}`;
+                    }));
+                    return keys.size;
                   })()}
                 </span>
                 <span className="text-gray-700 leading-snug break-words self-center">{t.items.map((i) => i.name).join(', ')}</span>
