@@ -1,8 +1,10 @@
 // GiftCardSaleModal — opened from the ADD GIFT button on TicketModal.
 //
 // Shows the next sequential serial number (pre-computed by the parent
-// TicketModal before mount — see openGiftModal() there), a Staff selector
-// (which receptionist sold the card), and a Gift Value input. On Add, the
+// TicketModal before mount — see openGiftModal() there), a receptionist
+// code input (the code identifies who sold the card — no name picking), and
+// a Gift Value input. Once one gift line on a ticket has a seller, later
+// gift cards on that ticket reuse that receptionist without asking again. On Add, the
 // parent ticket gets a new gift_card_sale line item named
 // "Gift Certificate #XXXXX" with the entered value as its price and the
 // chosen staff on staff1 so the sale gets credited correctly.
@@ -31,9 +33,13 @@ interface Props {
   serial: string;
   onClose: () => void;
   onAdd: (serial: string, valueCents: number, staff: GiftSaleStaff) => void;
+  /** Receptionist already credited on an earlier gift line of this ticket.
+   *  When set, no code is asked — every gift card on one ticket is sold by
+   *  the same receptionist. */
+  lockedStaff?: GiftSaleStaff | null;
 }
 
-export default function GiftCardSaleModal({ serial, onClose, onAdd }: Props) {
+export default function GiftCardSaleModal({ serial, onClose, onAdd, lockedStaff }: Props) {
   const { state } = useApp();
 
   const [valueInput, setValueInput] = useState<string>('0.00');
@@ -49,9 +55,12 @@ export default function GiftCardSaleModal({ serial, onClose, onAdd }: Props) {
     [state.manicurists],
   );
 
-  // Auto-select when there's exactly one receptionist; otherwise the user picks.
-  const [staffId, setStaffId] = useState<string>(() =>
-    receptionists.length === 1 ? receptionists[0].id : '',
+  // The receptionist identifies themself by typing their code (PIN). The
+  // matched receptionist is credited — no name picking needed.
+  const [codeInput, setCodeInput] = useState<string>('');
+  const codeMatch = useMemo(
+    () => (codeInput ? receptionists.find((r) => r.pinCode && r.pinCode === codeInput) ?? null : null),
+    [codeInput, receptionists],
   );
 
   // Esc closes
@@ -69,11 +78,21 @@ export default function GiftCardSaleModal({ serial, onClose, onAdd }: Props) {
       setError('Enter a gift value greater than $0.');
       return;
     }
-    if (!staffId) {
-      setError('Pick which staff member sold this gift card.');
+    if (lockedStaff) {
+      onAdd(serial, cents, lockedStaff);
+      onClose();
       return;
     }
-    const m = state.manicurists.find((mm) => mm.id === staffId) ?? null;
+    if (!codeInput) {
+      setError('Receptionist: enter your code.');
+      return;
+    }
+    const m = codeMatch;
+    if (!m) {
+      setError('Incorrect code.');
+      setCodeInput('');
+      return;
+    }
     onAdd(serial, cents, {
       id: m?.id ?? null,
       name: m?.name ?? '',
@@ -112,26 +131,32 @@ export default function GiftCardSaleModal({ serial, onClose, onAdd }: Props) {
           </div>
 
           <div>
-            <label className="font-mono text-sm tracking-wider font-semibold text-gray-400 uppercase">Sold By</label>
-            {receptionists.length === 0 ? (
+            <label className="font-mono text-sm tracking-wider font-semibold text-gray-400 uppercase">{lockedStaff ? 'Sold By' : 'Sold By — Receptionist Code'}</label>
+            {lockedStaff ? (
+              <div className="mt-1 px-3 py-2.5 rounded-lg border border-gray-200 bg-gray-50 font-mono text-base text-gray-700">
+                {lockedStaff.name || 'Receptionist'}
+                <span className="ml-2 text-sm text-gray-400">(same as other gift cards on this ticket)</span>
+              </div>
+            ) : receptionists.length === 0 ? (
               <p className="mt-1 px-3 py-2.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-700 font-mono text-sm">
                 No receptionist set up. Mark a staff member as a receptionist in Blueprint to sell gift cards.
               </p>
-            ) : receptionists.length === 1 ? (
-              <div className="mt-1 px-3 py-2.5 rounded-lg border border-gray-200 bg-gray-50 font-mono text-base text-gray-700">
-                {receptionists[0].name}
-              </div>
             ) : (
-              <select
-                value={staffId}
-                onChange={(e) => { setStaffId(e.target.value); setError(null); }}
-                className="mt-1 w-full px-3 py-2.5 rounded-lg border border-gray-200 font-mono text-base bg-white focus:outline-none focus:border-pink-400"
-              >
-                <option value="">— Select receptionist —</option>
-                {receptionists.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </select>
+              <div className="mt-1 flex items-center gap-3">
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  value={codeInput}
+                  onChange={(e) => { setCodeInput(e.target.value); setError(null); }}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleAdd(); }}
+                  placeholder="Receptionist code"
+                  className="flex-1 px-3 py-2.5 rounded-lg border border-gray-200 font-mono text-base tracking-widest focus:outline-none focus:border-pink-400"
+                />
+                {codeMatch && (
+                  <span className="font-mono text-base font-semibold text-pink-600">{codeMatch.name}</span>
+                )}
+              </div>
             )}
           </div>
 

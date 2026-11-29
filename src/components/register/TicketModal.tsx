@@ -3566,6 +3566,11 @@ canEdit && (
           serial={giftModalSerial}
           onClose={() => setGiftModalSerial(null)}
           onAdd={(serial, valueCents, staff) => addGiftLine(serial, valueCents, staff)}
+          lockedStaff={(() => {
+            // Same receptionist for every gift card on this ticket.
+            const g = lines.find((l) => l.kind === 'gift_card_sale' && l.staff1Id);
+            return g ? { id: g.staff1Id, name: g.staff1Name, color: g.staff1Color } : null;
+          })()}
         />
       )}
       {showGiftRedeem && (
