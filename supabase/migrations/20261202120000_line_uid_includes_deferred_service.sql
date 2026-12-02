@@ -63,17 +63,21 @@ $fn$;
 --    same logical line after deploy still collapses onto them. Appends the
 --    service tail to the existing uid (keeps its slot as originally stamped).
 --    Closed/voided tickets are left alone - nothing inserts into them.
-UPDATE public.ticket_items i
-SET line_uid = i.line_uid || ':' || tail.v
-FROM public.tickets t,
-LATERAL (
-  SELECT regexp_replace(regexp_replace(regexp_replace(regexp_replace(
+WITH tails AS (
+  SELECT i.id,
+         i.line_uid,
+         regexp_replace(regexp_replace(regexp_replace(regexp_replace(
            regexp_replace(i.queue_entry_id, '^.*mani-[0-9]+', ''),
            '#.*$', ''), '^-+', ''), '(-waiting)+$', ''), '^waiting$', '') AS v
-) tail
-WHERE t.id = i.ticket_id
-  AND t.status = 'open'
-  AND i.queue_entry_id ~ 'mani-[0-9]+'
-  AND position('-add-' in i.queue_entry_id) = 0
-  AND i.line_uid ~ '^q:[^:]+:[^:]+:[0-9]+$'
-  AND tail.v <> '';
+  FROM public.ticket_items i
+  JOIN public.tickets t ON t.id = i.ticket_id
+  WHERE t.status = 'open'
+    AND i.queue_entry_id ~ 'mani-[0-9]+'
+    AND position('-add-' in i.queue_entry_id) = 0
+    AND i.line_uid ~ '^q:[^:]+:[^:]+:[0-9]+$'
+)
+UPDATE public.ticket_items ti
+SET line_uid = tails.line_uid || ':' || tails.v
+FROM tails
+WHERE ti.id = tails.id
+  AND tails.v <> '';
