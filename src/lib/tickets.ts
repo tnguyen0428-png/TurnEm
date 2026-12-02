@@ -448,6 +448,33 @@ function genLineUid(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+// The service name a deferred-row entry carries after its tech token.
+//
+// One tech doing several services back-to-back on one visit gets one queue
+// entry PER SERVICE (MultiServiceAssign deferred rows):
+//   `<visit>-mani-13-Gel Full Set`, `<visit>-mani-13-Gel Pedicure`
+// Visit + tech + slot alone are identical for those two, so both mapped to
+// `q:<visit>:mani-13:0` and the second service's line was silently dropped by
+// ON CONFLICT DO NOTHING. (Tatum Allende x BRIAN, ticket #26, 2026-12-01: the
+// Gel Pedicure started at 4:04pm and never reached the ticket.)
+//
+// Returns '' for every other shape, so their uids are unchanged:
+//   `<visit>-mani-7`, `<visit>-mani-7#svc1`, `<visit>-mani-3-mani-7`,
+//   `<visit>-mani-7-waiting` (stage suffix, not a service).
+// SQL twin: public.ticket_line_uid_for_qid. MUST stay in lockstep.
+function serviceTailForQid(qid: string): string {
+  const re = /mani-\d+/g;
+  let end = -1;
+  for (let m = re.exec(qid); m; m = re.exec(qid)) end = m.index + m[0].length;
+  if (end < 0) return '';
+  return qid
+    .slice(end)
+    .replace(/#.*$/, '')
+    .replace(/^-+/, '')
+    .replace(/(?:-waiting)+$/, '')
+    .replace(/^waiting$/, '');
+}
+
 export function lineUidForQid(qid: string | null | undefined): string {
   if (qid && !qid.includes('-add-')) {
     const visitRoot = getVisitId(qid);
@@ -465,7 +492,10 @@ export function lineUidForQid(qid: string | null | undefined): string {
       const lastSlot = slotMatches && slotMatches.length ? slotMatches[slotMatches.length - 1] : null;
       const slotNum = lastSlot ? lastSlot.match(/\d+/) : null;
       if (slotNum && slotNum[0]) slot = slotNum[0];
-      return `q:${visitRoot}:${maniToken}:${slot}`;
+      const svcTail = serviceTailForQid(qid);
+      return svcTail
+        ? `q:${visitRoot}:${maniToken}:${slot}:${svcTail}`
+        : `q:${visitRoot}:${maniToken}:${slot}`;
     }
   }
   return `u:${genLineUid()}`;
