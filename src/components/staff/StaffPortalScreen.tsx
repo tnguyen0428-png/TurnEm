@@ -148,8 +148,10 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
       .then(({ data }) => {
         const entries: CompletedEntry[] = (data?.entries || [])
           .filter((e: CompletedEntry) => e.manicuristId === initialManicurist.id)
+          // Past days read first → last (oldest at top); today stays newest
+          // first so the current service is on top (Tony, 2026-12-04).
           .sort((a: CompletedEntry, b: CompletedEntry) =>
-            (b.completedAt ?? b.startedAt ?? 0) - (a.completedAt ?? a.startedAt ?? 0));
+            (a.completedAt ?? a.startedAt ?? 0) - (b.completedAt ?? b.startedAt ?? 0));
         setHistoryEntries(entries);
         setHistoryLoading(false);
       });
@@ -491,6 +493,11 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
   // matching ticket. Declared up here (not inline with the useEffect that
   // populates it) so the setter binding is unambiguously in scope.
   const [ticketAmountMap, setTicketAmountMap] = useState<Map<string, number>>(new Map());
+  // Ticket # lookup for the day on screen, filled by the same fetch. Keyed by
+  // exact entry id (from ticket_items.queue_entry_id, `#N` suffix stripped)
+  // and by visit id as the fallback, same matching as the History screen.
+  const [ticketNumByEntry, setTicketNumByEntry] = useState<Map<string, number>>(new Map());
+  const [ticketNumByVisit, setTicketNumByVisit] = useState<Map<string, number>>(new Map());
 
 
   // Live ticket-amount sync — fetches today's tickets + items, aggregates
@@ -511,35 +518,56 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
         // would pay a tech for voided work.
         const { data: ticketRows, error: tErr } = await supabase
           .from('tickets')
-          .select('id, queue_entry_id, business_date')
+          .select('id, queue_entry_id, business_date, ticket_number')
           .eq('business_date', selectedDate)
           .in('status', ['open', 'closed']);
         if (cancelled) return;
         if (tErr) { console.error('[staff amounts] tickets fetch:', tErr.message); return; }
         const visitByTicketId = new Map<string, string>();
-        for (const t of (ticketRows ?? []) as Array<{ id: string; queue_entry_id: string | null }>) {
+        const numByTicketId = new Map<string, number>();
+        const numByVisit = new Map<string, number>();
+        for (const t of (ticketRows ?? []) as Array<{ id: string; queue_entry_id: string | null; ticket_number: number | null }>) {
           if (t.queue_entry_id) visitByTicketId.set(t.id, t.queue_entry_id);
+          if (t.ticket_number != null) {
+            numByTicketId.set(t.id, t.ticket_number);
+            if (t.queue_entry_id) numByVisit.set(getVisitId(t.queue_entry_id), t.ticket_number);
+          }
         }
-        const ticketIds = Array.from(visitByTicketId.keys());
+        const ticketIds = Array.from(new Set([...visitByTicketId.keys(), ...numByTicketId.keys()]));
         if (ticketIds.length === 0) {
-          if (!cancelled) setTicketAmountMap(new Map());
+          if (!cancelled) {
+            setTicketAmountMap(new Map());
+            setTicketNumByEntry(new Map());
+            setTicketNumByVisit(new Map());
+          }
           return;
         }
         const { data: itemRows, error: iErr } = await supabase
           .from('ticket_items')
-          .select('ticket_id, staff1_id, ext_price_cents')
+          .select('ticket_id, staff1_id, ext_price_cents, queue_entry_id')
           .in('ticket_id', ticketIds);
         if (cancelled) return;
         if (iErr) { console.error('[staff amounts] items fetch:', iErr.message); return; }
         const map = new Map<string, number>();
-        for (const i of (itemRows ?? []) as Array<{ ticket_id: string; staff1_id: string | null; ext_price_cents: number }>) {
+        const numByEntry = new Map<string, number>();
+        for (const i of (itemRows ?? []) as Array<{ ticket_id: string; staff1_id: string | null; ext_price_cents: number; queue_entry_id: string | null }>) {
+          const num = numByTicketId.get(i.ticket_id);
+          if (num != null && i.queue_entry_id) {
+            const entryId = i.queue_entry_id.split('#')[0];
+            numByEntry.set(entryId, num);
+            if (!numByVisit.has(getVisitId(entryId))) numByVisit.set(getVisitId(entryId), num);
+          }
           const visitId = visitByTicketId.get(i.ticket_id);
           const staffId = i.staff1_id;
           if (!visitId || !staffId) continue;
           const key = `${visitId}|${staffId}`;
           map.set(key, (map.get(key) ?? 0) + (i.ext_price_cents ?? 0));
         }
-        if (!cancelled) setTicketAmountMap(map);
+        if (!cancelled) {
+          setTicketAmountMap(map);
+          setTicketNumByEntry(numByEntry);
+          setTicketNumByVisit(numByVisit);
+        }
       } catch (e) {
         if (!cancelled) console.error('[staff amounts] refresh error:', e);
       }
@@ -1568,6 +1596,7 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
                 {entries.map((entry) => {
                   const total = entryTotalDollars(entry);
                   const isVoided = !!entry.voided;
+                  const ticketNum = ticketNumByEntry.get(entry.id) ?? ticketNumByVisit.get(getVisitId(entry.id));
                   return (
                     <div key={entry.id} className={`px-4 py-3 flex items-center justify-between gap-3 ${isVoided ? 'opacity-60' : ''}`}>
                       <div className="flex-1 min-w-0">
@@ -1616,6 +1645,11 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
                           })}
                         </div>
                         <div className="flex items-center gap-2 mt-1">
+                          {ticketNum != null && (
+                            <span className="font-mono text-[10px] font-bold text-gray-700">
+                              #{ticketNum}
+                            </span>
+                          )}
                           <span className={`font-mono text-[10px] font-semibold ${isVoided ? 'text-gray-400 line-through' : 'text-gray-600'}`}>
                             {entry.turnValue} turns
                           </span>
