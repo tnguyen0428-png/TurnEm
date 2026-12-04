@@ -379,6 +379,33 @@ export default function AppointmentBookView({ selectedDate, fitAll = false }: Pr
     }
     return map;
   }, [manicurists, state.staffSchedules, state.staffScheduleOverrides, state.staffTimeOff, selectedDate, slotHeight]);
+
+  // Upcoming time off: the next vacation starting within 14 days after the
+  // day on screen, shown as a heads-up at the top (8 AM) of that tech's
+  // column. Skipped on a day the tech is already off — the full-day band
+  // covers that. (Tony, 2026-12-04)
+  const upcomingTimeOffByManicurist = useMemo(() => {
+    const map = new Map<string, { label: string; dates: string }>();
+    const [y, mo, d] = selectedDate.split('-').map(Number);
+    const limit = new Date(y, mo - 1, d + 14);
+    const limitYmd = `${limit.getFullYear()}-${String(limit.getMonth() + 1).padStart(2, '0')}-${String(limit.getDate()).padStart(2, '0')}`;
+    for (const m of manicurists) {
+      const offToday = state.staffTimeOff.some(
+        (t) => t.manicuristId === m.id && selectedDate >= t.startDate && selectedDate <= t.endDate,
+      );
+      if (offToday) continue;
+      const next = state.staffTimeOff
+        .filter((t) => t.manicuristId === m.id && t.startDate > selectedDate && t.startDate <= limitYmd)
+        .sort((a, b) => a.startDate.localeCompare(b.startDate))[0];
+      if (next) {
+        map.set(m.id, {
+          label: next.reason.trim() ? next.reason.trim().toUpperCase() : 'TIME OFF',
+          dates: fmtTimeOffDates(next.startDate, next.endDate),
+        });
+      }
+    }
+    return map;
+  }, [manicurists, state.staffTimeOff, selectedDate]);
   const totalGridW  = TIME_COL_W + manicurists.length * colWidth;
   const TOTAL_H     = TOTAL_SLOTS * slotHeight;
 
@@ -1718,6 +1745,27 @@ export default function AppointmentBookView({ selectedDate, fitAll = false }: Pr
           </div>
           );
         })}
+
+        {/* Upcoming vacation heads-up in the 8 AM hour. Under appointments
+            (z-10) and click-through, so it never blocks booking. */}
+        {mId && (() => {
+          const up = upcomingTimeOffByManicurist.get(mId);
+          if (!up) return null;
+          // Two slots: 8:00–8:30.
+          const boxPx = 2 * slotHeight;
+          return (
+            <div
+              className="absolute left-1 right-1 pointer-events-none flex flex-col items-center justify-center gap-0.5 rounded-md bg-violet-50 ring-1 ring-violet-200 font-mono text-violet-500 overflow-hidden"
+              style={{ top: 2, height: boxPx - 4, zIndex: 2 }}
+              title={`Upcoming: ${up.label} ${up.dates}`}
+            >
+              <span className="text-center px-1 text-xs font-bold tracking-wider leading-tight truncate max-w-full">
+                UPCOMING {up.label}
+              </span>
+              <span className="text-[13px] font-semibold leading-tight whitespace-nowrap">{up.dates}</span>
+            </div>
+          );
+        })()}
 
         {blocks.map((blk, idx) => {
           const { appt, serviceName, occurrence, top, height, isFirst, blockTime, hasRequest, requestedManicuristId, colManicuristId } = blk;
