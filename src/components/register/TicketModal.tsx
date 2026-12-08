@@ -17,7 +17,7 @@
 // Money is integer cents end-to-end. Free-text dollar inputs are coerced via
 // parseDollarsToCents on blur.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Gift, Plus, Trash2, X } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import {
@@ -41,6 +41,7 @@ import { fetchOpenShift } from '../../lib/shifts';
 import GiftCardSaleModal from './GiftCardSaleModal';
 import GiftRedeemModal from './GiftRedeemModal';
 import ReceptionistPinGate from '../shared/ReceptionistPinGate';
+import { recordEdit } from '../../lib/editAudit';
 import { useServiceCategories } from '../../hooks/useServiceCategories';
 import { supabase } from '../../lib/supabase';
 import { lookupGiftCardBalance, normalizeSerial, type GiftCardBalance } from '../../lib/giftCertificates';
@@ -118,7 +119,26 @@ export default function TicketModal({
   // modal instance.
   const [showEditGate, setShowEditGate] = useState(false);
   const [unlockedForEdit, setUnlockedForEdit] = useState(false);
+  // Who entered the PIN to unlock this closed ticket. Their PIN covers every
+  // edit made while it stays unlocked, including tech changes.
+  const [unlockedBy, setUnlockedBy] = useState<string | null>(null);
   const canEdit = ticket.status === 'open' || unlockedForEdit;
+
+  // Tech change on a saved service line needs a receptionist PIN (Tony
+  // 2026-12-08). Ticket #28 on 12/04 had Rondy's manicure moved MIA → BRIAN
+  // with nobody on record. The swap is held here until the PIN is entered;
+  // who confirmed it is kept per line and written to edit_audit_log on save.
+  const [pendingTechChange, setPendingTechChange] = useState<{
+    idx: number;
+    patch: Partial<DraftLine>;
+    service: string;
+    fromName: string;
+    toName: string;
+  } | null>(null);
+  const [techChangeBy, setTechChangeBy] = useState<Record<string, { id: string; reason: string }>>({});
+  // Changes already written to the log, so a second SAVE in the same modal
+  // doesn't log the same change twice. Key: `${itemId}:${newStaffId}`.
+  const loggedTechChangesRef = useRef<Set<string>>(new Set());
 
   // When a receptionist unlocks a closed ticket, seed the `pending` editor
   // with the ticket's existing captured payments so the row is visible and
@@ -1236,6 +1256,37 @@ export default function TicketModal({
       }
       setRemovedServiceLines([]);
     }
+    // Who changed which tech — one edit_audit_log row per saved swap.
+    for (const l of lines) {
+      if (l.kind !== 'service' || !l.existingId) continue;
+      const orig = originalStaffByItemId.get(l.existingId);
+      if (!orig || orig.staff1Id === l.staff1Id) continue;
+      const key = `${l.existingId}:${l.staff1Id ?? ''}`;
+      if (loggedTechChangesRef.current.has(key)) continue;
+      const by = techChangeBy[l.existingId];
+      const whoId = by?.id ?? unlockedBy;
+      loggedTechChangesRef.current.add(key);
+      recordEdit({
+        kind: 'ticket:tech-change',
+        receptionistId: whoId,
+        receptionistName: whoId ? (manicuristById(whoId)?.name ?? null) : null,
+        ticketId: ticket.id,
+        ticketNumber: ticket.ticketNumber,
+        businessDate: ticket.businessDate,
+        entryId: orig.queueEntryId,
+        clientName: ticket.clientName,
+        reason: by?.reason ?? null,
+        details: {
+          service: (l.name ?? orig.name ?? '').trim(),
+          from_id: orig.staff1Id,
+          from_name: orig.staff1Id ? (manicuristById(orig.staff1Id)?.name ?? null) : null,
+          to_id: l.staff1Id,
+          to_name: l.staff1Name || null,
+          ticket_status: ticket.status,
+        },
+      });
+    }
+
     // Turn reallocation: any line whose staff1 changed reassigns the turn
     // credit from the old assignee to the new one. Only service-kind lines
     // with a queue_entry_id (i.e. ones tied to a completed entry) qualify;
@@ -3123,11 +3174,32 @@ export default function TicketModal({
                             value={line.staff1Id ?? ''}
                             onChange={(e) => {
                               const m = manicuristById(e.target.value || null);
-                              updateLine(idx, {
+                              const patch = {
                                 staff1Id: m?.id ?? null,
                                 staff1Name: m?.name ?? '',
                                 staff1Color: m?.color ?? '#9ca3af',
-                              });
+                              };
+                              // Switching the tech on a saved service line needs
+                              // a PIN. Picking staff on a new line doesn't, and an
+                              // unlocked closed ticket is already covered by the
+                              // unlock PIN.
+                              const needsPin =
+                                line.kind === 'service' &&
+                                !!line.existingId &&
+                                !!line.staff1Id &&
+                                patch.staff1Id !== line.staff1Id &&
+                                !unlockedBy;
+                              if (needsPin) {
+                                setPendingTechChange({
+                                  idx,
+                                  patch,
+                                  service: (line.name ?? '').trim() || 'service',
+                                  fromName: line.staff1Name || 'no tech',
+                                  toName: m?.name ?? 'no tech',
+                                });
+                                return;
+                              }
+                              updateLine(idx, patch);
                             }}
                             disabled={!canEdit}
                             className="h-11 px-1.5 rounded-md border border-transparent text-gray-900 hover:border-gray-300 focus:border-gray-500 font-mono text-base focus:outline-none disabled:bg-gray-100 disabled:text-gray-700"
@@ -3619,7 +3691,44 @@ canEdit && (
         tone="primary"
         receptionists={state.manicurists.filter((m) => m.isReceptionist)}
         onCancel={() => setShowEditGate(false)}
-        onConfirm={() => { setShowEditGate(false); setUnlockedForEdit(true); }}
+        onConfirm={(receptionistId) => {
+          setShowEditGate(false);
+          setUnlockedForEdit(true);
+          setUnlockedBy(receptionistId);
+          recordEdit({
+            kind: 'ticket:closed-edit-unlock',
+            receptionistId,
+            receptionistName: manicuristById(receptionistId)?.name ?? null,
+            ticketId: ticket.id,
+            ticketNumber: ticket.ticketNumber,
+            businessDate: ticket.businessDate,
+            clientName: ticket.clientName,
+          });
+        }}
+      />
+      <ReceptionistPinGate
+        open={!!pendingTechChange}
+        title="CHANGE TECH"
+        subtitle={pendingTechChange
+          ? `${ticket.clientName} · ${pendingTechChange.service}: ${pendingTechChange.fromName} → ${pendingTechChange.toName}`
+          : undefined}
+        showReason
+        reasonPlaceholder="Reason (optional)"
+        confirmLabel="CONFIRM"
+        tone="primary"
+        pinOnly
+        receptionists={state.manicurists.filter((m) => m.isReceptionist)}
+        onCancel={() => setPendingTechChange(null)}
+        onConfirm={(receptionistId, reason) => {
+          const pc = pendingTechChange;
+          setPendingTechChange(null);
+          if (!pc) return;
+          const itemId = lines[pc.idx]?.existingId;
+          updateLine(pc.idx, pc.patch);
+          if (itemId) {
+            setTechChangeBy((prev) => ({ ...prev, [itemId]: { id: receptionistId, reason } }));
+          }
+        }}
       />
     </div>
   );
