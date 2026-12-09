@@ -158,8 +158,15 @@ export default function ReceptionistPinGate({
               <span className="font-mono text-[10px] uppercase tracking-wider text-gray-500">
                 Reason{reasonRequired && <span className="text-red-500"> *</span>}
               </span>
+              {/* Not a login form: without these, Edge/Chrome pair this text box
+                  with the password-type PIN below as username + password and
+                  autofill the saved turnem.io login email into the reason. */}
               <input
                 type="text"
+                name="pin-gate-reason"
+                autoComplete="off"
+                data-lpignore="true"
+                data-1p-ignore
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder={reasonPlaceholder}
@@ -188,7 +195,11 @@ export default function ReceptionistPinGate({
               ref={pinRef}
               type="password"
               inputMode="numeric"
-              autoComplete="off"
+              name="pin-gate-pin"
+              // "off" is ignored on password fields; "new-password" stops the
+              // browser offering/filling saved logins here (and pairing the
+              // reason box above as a username).
+              autoComplete="new-password"
               value={pin}
               onChange={(e) => { setPin(e.target.value); setError(null); }}
               placeholder="••••"
