@@ -2920,9 +2920,20 @@ export async function reconcileTicketItemsFromCompleted(
 
   // Build a multiset of (name|staff_id) keys for what's on the ticket.
   const actualCounts = new Map<string, number>();
+  // Lines with no tech yet, by service name. They stand in for a completed
+  // service of the same name for ANY tech: the cashier is still assigning it.
+  // Without this, a Manicure line awaiting its tech plus a History entry
+  // listing Manicure for Z-TEMPS read as "missing", and opening the ticket
+  // inserted a second Manicure line (Z-TEST #1, 2026-12-12).
+  const unassignedCounts = new Map<string, number>();
   for (const r of serviceLines) {
-    const k = `${r.name}|${r.staff1_id ?? ''}`;
-    actualCounts.set(k, (actualCounts.get(k) ?? 0) + Math.max(1, r.quantity ?? 1));
+    const qty = Math.max(1, r.quantity ?? 1);
+    if (!r.staff1_id) {
+      unassignedCounts.set(r.name, (unassignedCounts.get(r.name) ?? 0) + qty);
+      continue;
+    }
+    const k = `${r.name}|${r.staff1_id}`;
+    actualCounts.set(k, (actualCounts.get(k) ?? 0) + qty);
   }
 
   // Compute the missing services. We allow each completed row to contribute
@@ -2943,6 +2954,11 @@ export async function reconcileTicketItemsFromCompleted(
       const remaining = actualCounts.get(key) ?? 0;
       if (remaining > 0) {
         actualCounts.set(key, remaining - 1);
+        continue;
+      }
+      const unassigned = unassignedCounts.get(svcName) ?? 0;
+      if (unassigned > 0) {
+        unassignedCounts.set(svcName, unassigned - 1);
         continue;
       }
       const svc = salonServices.find((s) => s.name === svcName);
