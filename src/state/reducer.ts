@@ -861,6 +861,23 @@ function coreAppReducer(state: AppState, action: AppAction): AppState {
         );
         return { ...state, queue: nextQueue, appointments: [...state.appointments, synth] };
       }
+      // The add-child id is deterministic per (visit, tech), so a slot left by
+      // an earlier add for this tech that was removed still holds the OLD
+      // service. Re-adding kept it as-is, and the book showed Manicure for a
+      // Gel Manicure card (Z-TEST 2026-12-12). Bring its services in line with
+      // the new card; time and placement stay where they are.
+      if (isAddChild) {
+        const slotId = `walkin:${c.id}`;
+        return {
+          ...state,
+          queue: nextQueue,
+          appointments: state.appointments.map((a) =>
+            a.id === slotId
+              ? { ...a, service: c.services[0] || '', services: c.services, serviceRequests: [] }
+              : a,
+          ),
+        };
+      }
       return { ...state, queue: nextQueue };
     }
 
