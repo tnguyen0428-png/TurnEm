@@ -119,6 +119,9 @@ export default function TicketModal({
   // modal instance.
   const [showEditGate, setShowEditGate] = useState(false);
   const [unlockedForEdit, setUnlockedForEdit] = useState(false);
+  // Centered "pick a tech" pop-up, shown when SAVE or checkout finds a service
+  // line with no tech. A line of red text by the buttons was easy to miss.
+  const [missingTech, setMissingTech] = useState<{ names: string[]; action: 'save' | 'pay' } | null>(null);
   // Who entered the PIN to unlock this closed ticket. Their PIN covers every
   // edit made while it stays unlocked, including tech changes.
   const [unlockedBy, setUnlockedBy] = useState<string | null>(null);
@@ -438,10 +441,18 @@ export default function TicketModal({
     }
     const deskOnly = (m: typeof state.manicurists[number]) =>
       !!m.isReceptionist && (m.skills?.length ?? 0) === 0;
+    // On an OPEN ticket only clocked-in techs can be picked: the work is
+    // happening now, and picking someone who isn't here flips their card to
+    // busy, credits them a turn and books them a slot (Z-TEST 2026-12-12:
+    // TOMMY, clocked out, picked by mistake for a second Pedicure). A closed
+    // ticket unlocked for correction keeps everyone — fixing yesterday's
+    // ticket after hours must still be able to name the tech who did it.
+    const notHere = (m: typeof state.manicurists[number]) =>
+      ticket.status === 'open' && !m.clockedIn;
     return [...state.manicurists]
-      .filter((m) => !deskOnly(m) || alreadyOnTicket.has(m.id))
+      .filter((m) => alreadyOnTicket.has(m.id) || (!deskOnly(m) && !notHere(m)))
       .sort((a, b) => a.name.localeCompare(b.name));
-  }, [state.manicurists, ticket.primaryManicuristId, lines]);
+  }, [state.manicurists, ticket.primaryManicuristId, ticket.status, lines]);
   function manicuristById(id: string | null) {
     return id ? state.manicurists.find((m) => m.id === id) ?? null : null;
   }
@@ -1117,6 +1128,15 @@ export default function TicketModal({
     setError(null);
     if (lines.some((l) => !l.name.trim())) {
       setError('Every line needs a name.');
+      return null;
+    }
+    // A service saved with no tech gets attributed by guesswork downstream:
+    // the History reconcile and the open-time refill both had to infer whose
+    // it was, and on Z-TEST #1 (2026-12-12) that left a second Manicure line
+    // on the ticket. Checkout already refuses unassigned services; SAVE does too.
+    const unassignedServices = lines.filter((l) => l.kind === 'service' && !l.staff1Id);
+    if (unassignedServices.length > 0) {
+      setMissingTech({ names: unassignedServices.map((l) => l.name.trim()), action: 'save' });
       return null;
     }
     if (hasAnyDiscount && !note.trim()) {
@@ -2217,12 +2237,108 @@ export default function TicketModal({
     // after the reconcile; see the block after this loop.
     const relinks: Array<{ lineIdx: number; itemId: string; entryId: string; slot: number }> = [];
 
+    // Lines whose work a LIVE queue entry on this visit still owns, keyed by
+    // line index → that entry's id. A service added for a tech who already
+    // pressed DONE gets its own card (`${visit}-add-${staff}`). That card is
+    // the record of the work: it counts toward turns while live and writes
+    // its own History entry on DONE. Folding the same line into the tech's
+    // FINISHED entry as well recorded the service twice and credited it twice
+    // (Z-TEST #1 2026-12-12: Pedicure entry became Pedicure + Manicure at 1.5,
+    // then DONE on the Manicure card added a second Manicure entry at 0.5).
+    // Lines carry the bare visit id, never the `-add-` id, so the claim is by
+    // tech + service name. Walk newest-first so a repeat of a service the
+    // finished entry already had leaves the older line on that entry.
+    const deferredLines = new Map<number, string>();
+    {
+      const visitRoots = new Set([...candidateIds].map((c) => getVisitId(c)));
+      const claims: Array<{ key: string; entryId: string }> = [];
+      const claimedIds = new Set<string>();
+      for (const q of state.queue) {
+        if (!q.assignedManicuristId) continue;
+        const isAdd = q.id.includes('-add-');
+        // A live History entry under the card's id means the card is
+        // finished — except for an add card. Its entry is written by the
+        // save that created it, while the card is still live, so having one
+        // says nothing. Treating it as finished let the NEXT save fold the
+        // added service into the tech's first entry too (Z-TEST 2026-12-12:
+        // second Pedicure → first entry Pedicure + Pedicure at 2 turns, plus
+        // the add entry: 3+ turns for 2 services).
+        // A VOIDED entry never means finished: the add card id is reused when
+        // an added service is removed and another is added for the same tech
+        // (Z-TEST 2026-12-12: Manicure removed, Gel Manicure added).
+        if (!isAdd && state.completed.some((c) => c.id === q.id && !c.voided)) continue;
+        if (!visitRoots.has(getVisitId(q.parentQueueId ?? q.id))) continue;
+        claimedIds.add(q.id);
+        for (const s of q.services) claims.push({ key: `${q.assignedManicuristId}|${s}`, entryId: q.id });
+      }
+      // An add card already DONE is gone from the queue but its entry is
+      // still the record of that service. Keep claiming its lines, or the
+      // next save after DONE folds them onto the tech's first entry.
+      for (const c of state.completed) {
+        if (c.voided || !c.id.includes('-add-') || claimedIds.has(c.id)) continue;
+        if (!c.manicuristId || !visitRoots.has(getVisitId(c.id))) continue;
+        for (const s of c.services) claims.push({ key: `${c.manicuristId}|${s}`, entryId: c.id });
+      }
+      for (let i = lines.length - 1; i >= 0 && claims.length > 0; i--) {
+        const l = lines[i];
+        if (l.kind !== 'service' || !l.staff1Id) continue;
+        const at = claims.findIndex((c) => c.key === `${l.staff1Id}|${l.name.trim()}`);
+        if (at === -1) continue;
+        deferredLines.set(i, claims[at].entryId);
+        claims.splice(at, 1);
+      }
+      // A renamed added service no longer matches its card by name (Z-TEST
+      // 2026-12-12: added line switched Pedi & Mani → Pedicure; the add
+      // entry kept Pedi & Mani and the line was welded onto the first
+      // Pedicure entry too: 3.5 turns for 2 services). For each tech with a
+      // card slot still unclaimed, the tech's finished entries take the lines
+      // that match them (oldest first); a line left over is the renamed one
+      // and goes to the card.
+      if (claims.length > 0) {
+        const finishedLeft = new Map<string, string[]>();
+        for (const c of state.completed) {
+          if (c.voided || c.id.includes('-add-') || !c.manicuristId) continue;
+          if (!visitRoots.has(getVisitId(c.id))) continue;
+          const list = finishedLeft.get(c.manicuristId) ?? [];
+          list.push(...c.services);
+          finishedLeft.set(c.manicuristId, list);
+        }
+        const leftover: number[] = [];
+        for (let i = 0; i < lines.length; i++) {
+          const l = lines[i];
+          if (l.kind !== 'service' || !l.staff1Id || deferredLines.has(i)) continue;
+          if (!claims.some((c) => c.key.startsWith(`${l.staff1Id}|`))) continue;
+          const left = finishedLeft.get(l.staff1Id) ?? [];
+          const at = left.indexOf(l.name.trim());
+          if (at !== -1) { left.splice(at, 1); continue; }
+          leftover.push(i);
+        }
+        for (const i of leftover.reverse()) {
+          const at = claims.findIndex((c) => c.key.startsWith(`${lines[i].staff1Id}|`));
+          if (at === -1) continue;
+          deferredLines.set(i, claims[at].entryId);
+          claims.splice(at, 1);
+        }
+      }
+    }
+
     // Attribute each surviving service line to one bucket.
     for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
       const l = lines[lineIdx];
       if (l.kind !== 'service') continue;
       const name = l.name.trim();
       if (!name) continue;
+      // A claimed line belongs to its add card. When the card's entry is
+      // already a bucket, record it there (and only there), so later saves
+      // keep that entry in step; otherwise its entry is written below.
+      if (deferredLines.has(lineIdx)) {
+        const own = bucketByEntry.get(deferredLines.get(lineIdx)!);
+        if (own) {
+          own.services.push(name as ServiceType);
+          if (l.isRequested) own.requested.push(name as ServiceType);
+        }
+        continue;
+      }
 
       let target: Bucket | undefined;
       const lineVisit = visitIdOf(l.queueEntryId);
@@ -2278,11 +2394,23 @@ export default function TicketModal({
         // best-effort match by staff. Picks the first candidate whose
         // manicurist matches; if several do, this collapses them onto the
         // earliest. Acceptable for the rare manual-add-after-split path.
-        target = candidateEntries
+        // Prefer the entry that already lists this service: once an add card
+        // is DONE the tech has two entries on the visit, and the first-match
+        // rule put the added service back on the finished one too.
+        const mine = candidateEntries
           .map((e) => bucketByEntry.get(e.id))
-          .find((b): b is Bucket => !!b && b.entry.manicuristId === l.staff1Id);
+          .filter((b): b is Bucket => !!b && b.entry.manicuristId === l.staff1Id);
+        target = mine.find((b) => b.entry.services.includes(name as ServiceType)) ?? mine[0];
       }
       if (!target) continue;
+      // A line with no tech is unassigned work. It may stay on an entry that
+      // already lists it (legacy lines saved before techs were required), but
+      // it must never be ADDED to someone's finished entry. Z-TEST 2026-12-12
+      // (#1, Z-TEMPS): Manicure saved with no tech was welded onto Z-TEMPS's
+      // finished Pedicure; reopening the ticket then refilled a second
+      // Manicure line for Z-TEMPS from that entry, and picking the tech on the
+      // first line left two.
+      if (!l.staff1Id && !target.entry.services.includes(name as ServiceType)) continue;
       target.services.push(name as ServiceType);
       if (l.isRequested) target.requested.push(name as ServiceType);
       const itemId = savedItemIdByLine[lineIdx];
@@ -2439,14 +2567,23 @@ export default function TicketModal({
       if (bucket.entry.manicuristId) bucketStaffIds.add(bucket.entry.manicuristId);
     }
     const visitForAdds = ticketVisit ?? (candidateEntries[0]?.id ? visitIdOf(candidateEntries[0].id) : null);
-    for (const l of lines) {
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+      const l = lines[lineIdx];
       if (l.kind !== 'service') continue;
       // Existing lines were credited at the original assignment time.
       if (l.existingId) continue;
       if (!l.staff1Id || !l.name.trim()) continue;
+      const addEntryId = visitForAdds
+        ? `${visitForAdds}-add-${l.staff1Id}`
+        : `${ticket.id}-add-${l.staff1Id}`;
       // If this staff already has a bucket, the recompute above already
-      // adjusted their total_turns by the correct delta.
-      if (bucketStaffIds.has(l.staff1Id)) continue;
+      // adjusted their total_turns by the correct delta — unless the line was
+      // held back for this tech's own add card (deferredLines). Then nothing
+      // above recorded it, and the card's History entry is written here, the
+      // same as for a tech new to the visit. Writing it now (not only on DONE)
+      // keeps it when the ticket is closed before the card is: checkout
+      // removes the card without completing it (Veronica × MIA #63 shape).
+      if (bucketStaffIds.has(l.staff1Id) && deferredLines.get(lineIdx) !== addEntryId) continue;
       const svc = state.salonServices.find((s) => s.name === l.name.trim());
       const baseTurns = Number(svc?.turnValue ?? 0);
       // Mirror the request-half-credit rule used in MultiServiceAssign and
@@ -2468,14 +2605,29 @@ export default function TicketModal({
       // (visit, staff, service) and History double-counts the turn.
       // Symptom: Lauren × Tommy × Manicure showed twice in History on
       // ticket #32, 2026-05-21.
-      const newEntryId = visitForAdds
-        ? `${visitForAdds}-add-${l.staff1Id}`
-        : `${ticket.id}-add-${l.staff1Id}`;
+      const newEntryId = addEntryId;
+      // The add card can hold several services (a second line for the same
+      // tech appends to it). Record them all on the one History entry, at the
+      // card's turn value, so the entry matches what DONE would write; a
+      // second line's upsert below is then a no-op instead of a lost service.
+      const addCard = state.queue.find((q) => q.id === newEntryId);
+      const rowServices = addCard && addCard.services.length > 0 ? addCard.services : [l.name];
+      const rowTurnValue = addCard
+        ? rowServices.reduce((sum, n) => sum + serviceTurn(n, n === l.name.trim() && !!l.isRequested), 0)
+        : turnValue;
       // If a row with this id already exists in local state, the turn has
       // already been credited (either by a prior Save whose realtime echo
       // has landed, or by a COMPLETE_SERVICE that beat this save). Skip
       // to avoid double-incrementing the manicurist's total_turns.
-      if (state.completed.some((c) => c.id === newEntryId)) continue;
+      //
+      // A VOIDED row under this id is a removed earlier add for the same tech,
+      // not a credit: write over it (voided → false, new services) instead of
+      // skipping, or the new service never reaches History. It also stops the
+      // voided row from hiding the live card in turn_total_for, which skips a
+      // queue entry whose id has ANY completed row.
+      const priorRow = state.completed.find((c) => c.id === newEntryId);
+      if (priorRow && !priorRow.voided) continue;
+      const overwriteVoided = !!priorRow?.voided;
       const nowIso = new Date().toISOString();
 
       const lStaffId = l.staff1Id;
@@ -2491,7 +2643,10 @@ export default function TicketModal({
       const localCurrentTurns = Number(
         state.manicurists.find((mm) => mm.id === lStaffId)?.totalTurns ?? 0,
       );
-      if (turnValue > 0) {
+      // A live add card already counts toward this tech's turns, and the row
+      // below takes the card's id (recomputeTotalTurns counts one id once), so
+      // adding turnValue on top would double the total until the next resync.
+      if (turnValue > 0 && !addCard) {
         dispatch({
           type: 'UPDATE_MANICURIST',
           id: lStaffId,
@@ -2526,10 +2681,10 @@ export default function TicketModal({
         manicurist_id: l.staff1Id,
         manicurist_name: l.staff1Name,
         manicurist_color: l.staff1Color,
-        service: l.name,
-        services: [l.name],
+        service: rowServices[0],
+        services: rowServices,
         requested_services: l.isRequested ? [l.name] : [],
-        turn_value: turnValue,
+        turn_value: rowTurnValue,
         is_appointment: false,
         is_requested: !!l.isRequested,
         edited: true,
@@ -2537,12 +2692,17 @@ export default function TicketModal({
         original_appointment_id: `walkin:${newEntryId}`,
         started_at: nowIso,
         completed_at: nowIso,
-      }, { onConflict: 'id', ignoreDuplicates: true });
+      }, { onConflict: 'id', ignoreDuplicates: !overwriteVoided });
       if (csErr) {
         console.error('[ticket modal] completed_services upsert for added line failed:', csErr.message);
         // The completed_services row is best-effort for reports — fall
         // through and still attempt the turn credit so the cashier
         // doesn't lose the count on a schema mismatch / RLS edge case.
+      }
+      if (addCard) {
+        // Let the DB re-derive the total from queue + History (see above).
+        void syncTurnTotal(lStaffId);
+        continue;
       }
       if (turnValue <= 0) continue;
 
@@ -2601,8 +2761,7 @@ export default function TicketModal({
     // to know who to credit before money changes hands.
     const unassignedServices = lines.filter((l) => l.kind === 'service' && !l.staff1Id);
     if (unassignedServices.length > 0) {
-      const names = unassignedServices.map((l) => l.name).join(', ');
-      setError(`Assign a manicurist to: ${names}`);
+      setMissingTech({ names: unassignedServices.map((l) => l.name.trim()), action: 'pay' });
       return;
     }
     // Zero-balance tickets (fully discounted / comped) can be processed
@@ -3804,6 +3963,42 @@ canEdit && (
           }
         }}
       />
+      {missingTech && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="missing-tech-title"
+          onClick={() => setMissingTech(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center animate-modal-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="missing-tech-title" className="font-bebas text-3xl tracking-widest text-red-600">
+              PICK A TECH
+            </h3>
+            <p className="mt-2 text-sm text-gray-600">
+              {missingTech.action === 'pay'
+                ? 'Every service needs a tech before taking payment.'
+                : 'Every service needs a tech before saving.'}
+            </p>
+            <ul className="mt-3 space-y-1">
+              {missingTech.names.map((n, i) => (
+                <li key={`${n}-${i}`} className="font-semibold text-gray-900">{n || '(unnamed service)'}</li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setMissingTech(null)}
+              className="mt-5 w-full rounded-xl bg-gray-900 hover:bg-gray-800 text-white py-2.5 font-bebas text-xl tracking-widest"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

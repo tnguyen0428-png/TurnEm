@@ -705,7 +705,6 @@ function TicketList({
           <span className="font-mono text-base font-semibold text-gray-900 truncate">{t.clientName}</span>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-base text-gray-700 min-w-0">
             {(() => {
-              const seen = new Set<string>();
               const list: { id: string; name: string; color: string }[] = [];
               for (const it of t.items) {
                 // Service lines credit the manicurist who did the work; gift
@@ -716,14 +715,11 @@ function TicketList({
                 // column blank even though the seller is right there on the
                 // line — Tony 2026-07-28.
                 if (it.kind !== 'service' && it.kind !== 'gift_card_sale') continue;
-                // One name per assignment, matching the count badge: a tech
-                // assigned again later (new queue entry) is listed again, in
-                // service order. Services from one assignment share the queue
-                // entry before `#svcN`, so they list the name once.
-                const assignment = it.kind === 'service' && it.queueEntryId ? it.queueEntryId.split('#')[0] : '';
-                const key = (it.staff1Id ?? '') + '|' + (it.staff1Name ?? '') + '|' + assignment;
-                if (seen.has(key) || !it.staff1Name) continue;
-                seen.add(key);
+                // One name per SERVICE, matching the count badge: a tech who
+                // did two services is listed twice, in service order (Tony,
+                // 2026-12-12: one entry per ticketed service, not one per tech
+                // or per assignment).
+                if (!it.staff1Name) continue;
                 list.push({ id: it.staff1Id ?? '', name: it.staff1Name, color: it.staff1Color });
               }
               if (list.length === 0 && t.primaryManicuristName) {
@@ -742,21 +738,9 @@ function TicketList({
             {t.items.length > 0 ? (
               <>
                 <span className="flex-shrink-0 w-7 h-7 rounded-full border-2 border-red-500 text-red-600 font-mono text-base font-bold flex items-center justify-center">
-                  {(() => {
-                    // One ticket per assignment. Services a tech was given in
-                    // one assignment share a queue entry (`<id>#svc0`,
-                    // `<id>#svc1`) and count once; a tech assigned again later
-                    // for another service (new queue entry) counts again.
-                    // Lines with no queue entry fall back to one per tech, and
-                    // lines with no staff yet count on their own.
-                    const svc = t.items.filter((i) => i.kind === 'service');
-                    const keys = new Set(svc.map((i, idx) => {
-                      const tech = i.staff1Id || i.staff1Name || `line-${idx}`;
-                      const assignment = i.queueEntryId ? i.queueEntryId.split('#')[0] : '';
-                      return `${tech}|${assignment}`;
-                    }));
-                    return keys.size;
-                  })()}
+                  {/* One ticket per service line (Tony, 2026-12-12): two
+                      services by the same tech count 2, not 1. */}
+                  {t.items.filter((i) => i.kind === 'service').length}
                 </span>
                 <span className="text-gray-700 leading-snug break-words self-center">{t.items.map((i) => i.name).join(', ')}</span>
               </>

@@ -2031,6 +2031,10 @@ export async function syncEntryToTicket(
    *  Their ticket lines are not this entry's to rewrite or delete — see the
    *  filter on `existing` below. Omit and the behaviour is unchanged. */
   otherWorkersOnVisit?: ReadonlySet<string>,
+  /** Services this entry's OWN tech has on their other entries for the visit
+   *  (an add card, a finished entry). A line naming one of those that this
+   *  entry doesn't list is that other entry's — see the filter below. */
+  sameTechOtherServices?: ReadonlySet<string>,
 ): Promise<boolean> {
   // Skip cashier-created add-children. TicketModal owns their lifecycle —
   // without this guard, the broad syncEntryToTicket pass in
@@ -2141,8 +2145,22 @@ export async function syncEntryToTicket(
   // visit is that tech's, not this entry's. A tech this entry was reassigned
   // AWAY from is not in that set, so a genuine cancel-then-reassign still
   // re-points and cleans up exactly as before.
+  //
+  // The same hazard with the SAME tech: a service the cashier adds for a tech
+  // already on the visit lands as `${visit}#1` too, and belongs to that tech's
+  // add card, not this entry. It's left alone when this entry doesn't list the
+  // service and another entry of this tech on the visit does. A service the
+  // queue really removed from this entry is listed nowhere else, so it is
+  // still deleted below.
+  const ownServices = new Set(entry.services);
   const existing = ((itemRows ?? []) as ItemRow[]).filter(
-    (r) => !(r.staff1_id && otherWorkersOnVisit?.has(r.staff1_id)),
+    (r) =>
+      !(r.staff1_id && otherWorkersOnVisit?.has(r.staff1_id)) &&
+      !(
+        r.staff1_id === entry.assignedManicuristId &&
+        !ownServices.has(r.name) &&
+        sameTechOtherServices?.has(r.name)
+      ),
   );
 
   // Resolve the entry's assigned manicurist (used as the per-line staff
@@ -2920,9 +2938,20 @@ export async function reconcileTicketItemsFromCompleted(
 
   // Build a multiset of (name|staff_id) keys for what's on the ticket.
   const actualCounts = new Map<string, number>();
+  // Lines with no tech yet, by service name. They stand in for a completed
+  // service of the same name for ANY tech: the cashier is still assigning it.
+  // Without this, a Manicure line awaiting its tech plus a History entry
+  // listing Manicure for Z-TEMPS read as "missing", and opening the ticket
+  // inserted a second Manicure line (Z-TEST #1, 2026-12-12).
+  const unassignedCounts = new Map<string, number>();
   for (const r of serviceLines) {
-    const k = `${r.name}|${r.staff1_id ?? ''}`;
-    actualCounts.set(k, (actualCounts.get(k) ?? 0) + Math.max(1, r.quantity ?? 1));
+    const qty = Math.max(1, r.quantity ?? 1);
+    if (!r.staff1_id) {
+      unassignedCounts.set(r.name, (unassignedCounts.get(r.name) ?? 0) + qty);
+      continue;
+    }
+    const k = `${r.name}|${r.staff1_id}`;
+    actualCounts.set(k, (actualCounts.get(k) ?? 0) + qty);
   }
 
   // Compute the missing services. We allow each completed row to contribute
@@ -2943,6 +2972,11 @@ export async function reconcileTicketItemsFromCompleted(
       const remaining = actualCounts.get(key) ?? 0;
       if (remaining > 0) {
         actualCounts.set(key, remaining - 1);
+        continue;
+      }
+      const unassigned = unassignedCounts.get(svcName) ?? 0;
+      if (unassigned > 0) {
+        unassignedCounts.set(svcName, unassigned - 1);
         continue;
       }
       const svc = salonServices.find((s) => s.name === svcName);
