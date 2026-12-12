@@ -119,6 +119,9 @@ export default function TicketModal({
   // modal instance.
   const [showEditGate, setShowEditGate] = useState(false);
   const [unlockedForEdit, setUnlockedForEdit] = useState(false);
+  // Centered "pick a tech" pop-up, shown when SAVE or checkout finds a service
+  // line with no tech. A line of red text by the buttons was easy to miss.
+  const [missingTech, setMissingTech] = useState<{ names: string[]; action: 'save' | 'pay' } | null>(null);
   // Who entered the PIN to unlock this closed ticket. Their PIN covers every
   // edit made while it stays unlocked, including tech changes.
   const [unlockedBy, setUnlockedBy] = useState<string | null>(null);
@@ -1125,8 +1128,7 @@ export default function TicketModal({
     // on the ticket. Checkout already refuses unassigned services; SAVE does too.
     const unassignedServices = lines.filter((l) => l.kind === 'service' && !l.staff1Id);
     if (unassignedServices.length > 0) {
-      const names = unassignedServices.map((l) => l.name.trim()).join(', ');
-      setError(`Pick a tech before saving: ${names}`);
+      setMissingTech({ names: unassignedServices.map((l) => l.name.trim()), action: 'save' });
       return null;
     }
     if (hasAnyDiscount && !note.trim()) {
@@ -2679,8 +2681,7 @@ export default function TicketModal({
     // to know who to credit before money changes hands.
     const unassignedServices = lines.filter((l) => l.kind === 'service' && !l.staff1Id);
     if (unassignedServices.length > 0) {
-      const names = unassignedServices.map((l) => l.name).join(', ');
-      setError(`Assign a manicurist to: ${names}`);
+      setMissingTech({ names: unassignedServices.map((l) => l.name.trim()), action: 'pay' });
       return;
     }
     // Zero-balance tickets (fully discounted / comped) can be processed
@@ -3882,6 +3883,42 @@ canEdit && (
           }
         }}
       />
+      {missingTech && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="missing-tech-title"
+          onClick={() => setMissingTech(null)}
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center animate-modal-in"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="missing-tech-title" className="font-bebas text-3xl tracking-widest text-red-600">
+              PICK A TECH
+            </h3>
+            <p className="mt-2 text-sm text-gray-600">
+              {missingTech.action === 'pay'
+                ? 'Every service needs a tech before taking payment.'
+                : 'Every service needs a tech before saving.'}
+            </p>
+            <ul className="mt-3 space-y-1">
+              {missingTech.names.map((n, i) => (
+                <li key={`${n}-${i}`} className="font-semibold text-gray-900">{n || '(unnamed service)'}</li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setMissingTech(null)}
+              className="mt-5 w-full rounded-xl bg-gray-900 hover:bg-gray-800 text-white py-2.5 font-bebas text-xl tracking-widest"
+            >
+              OK
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
