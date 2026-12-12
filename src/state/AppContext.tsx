@@ -2691,12 +2691,66 @@ function otherWorkersFor(
   return others;
 }
 
+/**
+ * Every assigned entry on each visit root — live queue entries (add-children
+ * included) and non-voided completed rows — with its tech and services.
+ */
+type VisitWork = { id: string; staffId: string; services: readonly string[] };
+function workByVisitRoot(
+  queue: AppState['queue'],
+  completed: AppState['completed'],
+): Map<string, VisitWork[]> {
+  const byVisit = new Map<string, VisitWork[]>();
+  const add = (root: string, w: VisitWork) => {
+    const list = byVisit.get(root) ?? [];
+    list.push(w);
+    byVisit.set(root, list);
+  };
+  for (const c of queue) {
+    if (c.assignedManicuristId) {
+      add(getVisitId(c.parentQueueId ?? c.id), { id: c.id, staffId: c.assignedManicuristId, services: c.services });
+    }
+  }
+  for (const c of completed) {
+    if (c.manicuristId && !c.voided) {
+      add(getVisitId(c.id), { id: c.id, staffId: c.manicuristId, services: c.services });
+    }
+  }
+  return byVisit;
+}
+
+/**
+ * Services the entry's OWN tech has on their other entries for this visit.
+ *
+ * otherWorkersFor protects a different tech's lines; this covers the same
+ * tech. A service the cashier adds for a tech already on the visit gets its
+ * own add card, but its ticket line still carries the bare visit id, so on a
+ * walk-in it lands as `${visit}#1` and the sweep of that tech's ORIGINAL entry
+ * selected it, found no such service on the entry, and deleted it about a
+ * second after the save (Z-TEST #5 2026-12-12: Pedicure added for Z-TEMPS
+ * while her Manicure card was still in progress, POST 09:04:28.996, DELETE
+ * 09:04:30.217).
+ */
+function sameTechOtherServicesFor(
+  entry: { id: string; parentQueueId?: string | null; assignedManicuristId: string | null },
+  byVisit: Map<string, VisitWork[]>,
+): Set<string> {
+  const out = new Set<string>();
+  if (!entry.assignedManicuristId) return out;
+  for (const w of byVisit.get(getVisitId(entry.parentQueueId ?? entry.id)) ?? []) {
+    if (w.id === entry.id || w.staffId !== entry.assignedManicuristId) continue;
+    for (const s of w.services) out.add(s);
+  }
+  return out;
+}
+
 async function maybeBackfillTicketsForAssignedEntries(
   queue: QueueEntry[],
   prevById: Map<string, QueueEntry>,
   manicurists: AppState['manicurists'],
   salonServices: AppState['salonServices'],
   workersByVisit: Map<string, Set<string>>,
+  workByVisit: Map<string, VisitWork[]>,
 ) {
   for (const c of queue) {
     const previous = prevById.get(c.id);
@@ -2732,7 +2786,10 @@ async function maybeBackfillTicketsForAssignedEntries(
     if (!c.parentQueueId) continue;
     if ((siblingCountByVisit.get(c.parentQueueId) ?? 0) < 2) continue;
     try {
-      await syncEntryToTicket(c, manicurists, salonServices, otherWorkersFor(c, workersByVisit));
+      await syncEntryToTicket(
+        c, manicurists, salonServices, otherWorkersFor(c, workersByVisit),
+        sameTechOtherServicesFor(c, workByVisit),
+      );
     } catch (err) {
       console.warn('[syncQueue] sibling reconcile failed for', c.id, err);
     }
@@ -2801,8 +2858,11 @@ async function syncQueue(queue: QueueEntry[], prev: QueueEntry[], onError: (msg:
   // Who is really working each visit — see workersByVisitRoot. Built once and
   // shared by every ticket-line sweep in this pass so they all agree.
   const workersByVisit = workersByVisitRoot(queue, completed);
+  const workByVisit = workByVisitRoot(queue, completed);
 
-  await maybeBackfillTicketsForAssignedEntries(queue, prevById, manicurists, salonServices, workersByVisit);
+  await maybeBackfillTicketsForAssignedEntries(
+    queue, prevById, manicurists, salonServices, workersByVisit, workByVisit,
+  );
 
   // Auto-create a Register ticket the moment a manicurist gets assigned.
   // Triggered by:
@@ -2977,6 +3037,7 @@ async function syncQueue(queue: QueueEntry[], prev: QueueEntry[], onError: (msg:
     try {
       const did = await syncEntryToTicket(
         entry, manicurists, salonServices, otherWorkersFor(entry, workersByVisit),
+        sameTechOtherServicesFor(entry, workByVisit),
       );
       if (did) {
         console.info('[syncQueue] reconciled ticket for', entry.id, {

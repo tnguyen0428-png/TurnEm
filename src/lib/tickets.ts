@@ -2031,6 +2031,10 @@ export async function syncEntryToTicket(
    *  Their ticket lines are not this entry's to rewrite or delete — see the
    *  filter on `existing` below. Omit and the behaviour is unchanged. */
   otherWorkersOnVisit?: ReadonlySet<string>,
+  /** Services this entry's OWN tech has on their other entries for the visit
+   *  (an add card, a finished entry). A line naming one of those that this
+   *  entry doesn't list is that other entry's — see the filter below. */
+  sameTechOtherServices?: ReadonlySet<string>,
 ): Promise<boolean> {
   // Skip cashier-created add-children. TicketModal owns their lifecycle —
   // without this guard, the broad syncEntryToTicket pass in
@@ -2141,8 +2145,22 @@ export async function syncEntryToTicket(
   // visit is that tech's, not this entry's. A tech this entry was reassigned
   // AWAY from is not in that set, so a genuine cancel-then-reassign still
   // re-points and cleans up exactly as before.
+  //
+  // The same hazard with the SAME tech: a service the cashier adds for a tech
+  // already on the visit lands as `${visit}#1` too, and belongs to that tech's
+  // add card, not this entry. It's left alone when this entry doesn't list the
+  // service and another entry of this tech on the visit does. A service the
+  // queue really removed from this entry is listed nowhere else, so it is
+  // still deleted below.
+  const ownServices = new Set(entry.services);
   const existing = ((itemRows ?? []) as ItemRow[]).filter(
-    (r) => !(r.staff1_id && otherWorkersOnVisit?.has(r.staff1_id)),
+    (r) =>
+      !(r.staff1_id && otherWorkersOnVisit?.has(r.staff1_id)) &&
+      !(
+        r.staff1_id === entry.assignedManicuristId &&
+        !ownServices.has(r.name) &&
+        sameTechOtherServices?.has(r.name)
+      ),
   );
 
   // Resolve the entry's assigned manicurist (used as the per-line staff
