@@ -1159,6 +1159,11 @@ export default function TicketModal({
     // the tech's add-child queue entry, deleting its book block while the
     // ticket line and turn stayed (Simran × MIA Gel Pedicure, #61 2026-10-30:
     // block made 22:06:50, saved 22:06:53, second save 22:06:57 deleted it).
+    //
+    // savedItemIdByLine[i] is the ticket_items row id behind lines[i] after
+    // this save (null if none matched). The History reconcile below needs it
+    // to re-link a cashier-added line to the tech's finished entry.
+    let savedItemIdByLine: (string | null)[] = lines.map((l) => l.existingId ?? null);
     {
       const claimed = new Set(lines.filter((l) => l.existingId).map((l) => l.existingId as string));
       const fresh = saved.items.filter((it) => !claimed.has(it.id));
@@ -1172,6 +1177,7 @@ export default function TicketModal({
         );
         return i === -1 ? null : fresh.splice(i, 1)[0];
       });
+      savedItemIdByLine = lines.map((l, i) => l.existingId ?? matched[i]?.id ?? null);
       if (matched.some(Boolean)) {
         const savedLines = lines;
         setLines((prev) => prev.map((l, i) => {
@@ -2206,8 +2212,14 @@ export default function TicketModal({
       bucketByEntry.set(e.id, { entry: e, services: [], requested: [] });
     }
 
+    // Lines that landed on a finished entry by staff match rather than by their
+    // own queue_entry_id. Their ticket_items row is re-pointed at that entry
+    // after the reconcile; see the block after this loop.
+    const relinks: Array<{ lineIdx: number; itemId: string; entryId: string; slot: number }> = [];
+
     // Attribute each surviving service line to one bucket.
-    for (const l of lines) {
+    for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+      const l = lines[lineIdx];
       if (l.kind !== 'service') continue;
       const name = l.name.trim();
       if (!name) continue;
@@ -2273,6 +2285,68 @@ export default function TicketModal({
       if (!target) continue;
       target.services.push(name as ServiceType);
       if (l.isRequested) target.requested.push(name as ServiceType);
+      const itemId = savedItemIdByLine[lineIdx];
+      if (
+        target !== idHit &&
+        itemId &&
+        l.staff1Id &&
+        target.entry.manicuristId === l.staff1Id &&
+        // `-add-` ids are barred from ticket_items; add_child_price_cents
+        // already prices those entries by name.
+        !target.entry.id.includes('-add-')
+      ) {
+        relinks.push({ lineIdx, itemId, entryId: target.entry.id, slot: target.services.length - 1 });
+      }
+    }
+
+    // Point each staff-matched line at the finished entry it was folded into.
+    //
+    // The loop above adds the line's service NAME to the tech's History entry,
+    // and that UPDATE makes the DB re-price the entry. But pricing only sums
+    // ticket lines whose queue_entry_id IS the entry's id, and a line added
+    // after the tech pressed DONE is stored under the bare visit id. So the
+    // name landed on the board and the money didn't. (Veronica × MIA, #63
+    // 2026-12-10: Kid's Gel Polish Hand $20 added at 6:26 PM, two minutes after
+    // MIA's DONE; her entry listed both services but stayed at $10.) The
+    // add-on fallback can't catch it either: it only prices entries that have
+    // no exact line, and MIA's entry already had the $10 one.
+    //
+    // uniq_ticket_items_per_entry allows one line per (ticket, qid), and the
+    // entry's original line already holds the bare entry id, so use the
+    // per-service slot form `${entry.id}#svc<i>`. Pricing strips the `#…`
+    // tail. Changing queue_entry_id fires the ticket_items reprice trigger.
+    if (relinks.length > 0) {
+      const usedQids = new Set(
+        saved.items.map((it) => it.queueEntryId).filter((q): q is string => !!q),
+      );
+      const qidByLine = new Map<number, string>();
+      for (const r of relinks) {
+        let n = Math.max(1, r.slot);
+        while (usedQids.has(`${r.entryId}#svc${n}`)) n++;
+        const qid = `${r.entryId}#svc${n}`;
+        usedQids.add(qid);
+        const { error: rErr } = await supabase
+          .from('ticket_items')
+          .update({ queue_entry_id: qid })
+          .eq('id', r.itemId)
+          .eq('ticket_id', ticket.id);
+        if (rErr) {
+          console.error('[ticket modal] re-link added line to History entry failed:', rErr.message);
+          continue;
+        }
+        qidByLine.set(r.lineIdx, qid);
+      }
+      // Keep the draft in step so the next save in this modal sees the link
+      // (and its idHit path) instead of the bare visit id.
+      if (qidByLine.size > 0) {
+        const relinkedIds = new Map<string, string>();
+        for (const [i, qid] of qidByLine) relinkedIds.set(savedItemIdByLine[i] as string, qid);
+        setLines((prev) => prev.map((l, i) => {
+          const id = l.existingId ?? savedItemIdByLine[i];
+          const qid = id ? relinkedIds.get(id) : undefined;
+          return qid ? { ...l, queueEntryId: qid } : l;
+        }));
+      }
     }
 
     // Stable string key for shallow array equality — services/requested are
