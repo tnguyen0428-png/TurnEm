@@ -52,6 +52,8 @@ interface Props {
   ticket: Ticket;
   onClose: () => void;
   onChanged?: (saved: Ticket) => void;
+  /** Open the gift-card sale modal as soon as the ticket opens ("+ GIFT CARD"). */
+  autoOpenGift?: boolean;
   /** Open the customer-history view for the current client phone. */
   /** Open the appointment booking flow for the current client. */
 }
@@ -98,6 +100,7 @@ export default function TicketModal({
   ticket,
   onClose,
   onChanged,
+  autoOpenGift,
 }: Props) {
   const { state, dispatch } = useApp();
   const { categoryNames } = useServiceCategories();
@@ -121,11 +124,16 @@ export default function TicketModal({
   const [unlockedForEdit, setUnlockedForEdit] = useState(false);
   // Centered "pick a tech" pop-up, shown when SAVE or checkout finds a service
   // line with no tech. A line of red text by the buttons was easy to miss.
-  const [missingTech, setMissingTech] = useState<{ names: string[]; action: 'save' | 'pay' } | null>(null);
+  // action 'queue': an unlinked ("+ GIFT CARD") ticket holds a service line.
+  const [missingTech, setMissingTech] = useState<{ names: string[]; action: 'save' | 'pay' | 'queue' } | null>(null);
   // Who entered the PIN to unlock this closed ticket. Their PIN covers every
   // edit made while it stays unlocked, including tech changes.
   const [unlockedBy, setUnlockedBy] = useState<string | null>(null);
   const canEdit = ticket.status === 'open' || unlockedForEdit;
+  // No queue visit and no appointment: a walk-up gift card ticket. Services
+  // can't be rung here; they must go through the queue so the turn is tied
+  // to a visit (Dec 13–14 phantom tickets #43/#48).
+  const isUnlinked = !ticket.queueEntryId && !ticket.appointmentId;
 
   // Tech change on a saved service line needs a receptionist PIN (Tony
   // 2026-12-08). Ticket #28 on 12/04 had Rondy's manicure moved MIA → BRIAN
@@ -993,6 +1001,13 @@ export default function TicketModal({
     setGiftModalSerial(`TM${next}`);
   }
 
+  // "+ GIFT CARD" from the register: show the next gift number right away.
+  // Mount-only, so a later rebind of the same ticket doesn't reopen it.
+  useEffect(() => {
+    if (autoOpenGift) void openGiftModal();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // ─── Pending payment edits ────────────────────────────────────────────────
   function addPending(method: PaymentMethod) {
     setPending((prev) => {
@@ -1134,6 +1149,13 @@ export default function TicketModal({
     // the History reconcile and the open-time refill both had to infer whose
     // it was, and on Z-TEST #1 (2026-12-12) that left a second Manicure line
     // on the ticket. Checkout already refuses unassigned services; SAVE does too.
+    if (isUnlinked) {
+      const services = lines.filter((l) => l.kind === 'service');
+      if (services.length > 0) {
+        setMissingTech({ names: services.map((l) => l.name.trim()), action: 'queue' });
+        return null;
+      }
+    }
     const unassignedServices = lines.filter((l) => l.kind === 'service' && !l.staff1Id);
     if (unassignedServices.length > 0) {
       setMissingTech({ names: unassignedServices.map((l) => l.name.trim()), action: 'save' });
@@ -2757,6 +2779,13 @@ export default function TicketModal({
   function handleProcess() {
     setError(null);
     if (lines.length === 0) { setError('Add at least one item.'); return; }
+    if (isUnlinked) {
+      const services = lines.filter((l) => l.kind === 'service');
+      if (services.length > 0) {
+        setMissingTech({ names: services.map((l) => l.name.trim()), action: 'queue' });
+        return;
+      }
+    }
     // Block checkout if any service line is still unassigned. Cashier needs
     // to know who to credit before money changes hands.
     const unassignedServices = lines.filter((l) => l.kind === 'service' && !l.staff1Id);
@@ -3491,6 +3520,10 @@ export default function TicketModal({
                 {/* Add line */}
                 {canEdit && (
                   <div className="grid grid-cols-3 gap-2 items-center px-3 py-2 bg-gray-100 border-t border-gray-200">
+                    {isUnlinked ? (
+                      // Empty cells keep GIFT in its usual right-hand slot and size.
+                      <><span /><span /></>
+                    ) : (<>
                     <select
                       value={pickerCategory}
                       onChange={(e) => {
@@ -3521,6 +3554,7 @@ export default function TicketModal({
                         <option key={s.id} value={s.id}>{s.name} — ${s.price.toFixed(2)}</option>
                       ))}
                     </select>
+                    </>)}
                     <button onClick={() => { void openGiftModal(); }}
                       className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-pink-300 bg-pink-50 text-pink-800 hover:bg-pink-100 hover:border-pink-400 font-mono text-base font-semibold transition-colors">
                       <Plus size={16} /> <Gift size={18} /> GIFT
@@ -3976,12 +4010,14 @@ canEdit && (
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="missing-tech-title" className="font-bebas text-3xl tracking-widest text-red-600">
-              PICK A TECH
+              {missingTech.action === 'queue' ? 'USE THE QUEUE' : 'PICK A TECH'}
             </h3>
             <p className="mt-2 text-sm text-gray-600">
-              {missingTech.action === 'pay'
-                ? 'Every service needs a tech before taking payment.'
-                : 'Every service needs a tech before saving.'}
+              {missingTech.action === 'queue'
+                ? 'Services must go through the queue. Add the client to the queue instead.'
+                : missingTech.action === 'pay'
+                  ? 'Every service needs a tech before taking payment.'
+                  : 'Every service needs a tech before saving.'}
             </p>
             <ul className="mt-3 space-y-1">
               {missingTech.names.map((n, i) => (

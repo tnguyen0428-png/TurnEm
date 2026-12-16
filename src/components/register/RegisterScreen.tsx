@@ -6,9 +6,9 @@ import { Receipt, ChevronLeft, ChevronRight, Calendar, Lock, AlertTriangle, Unlo
 import { useApp } from '../../state/AppContext';
 import { supabase } from '../../lib/supabase';
 import {
+  createTicketAtCheckin,
   fetchTicketsForDate,
   formatMoneyCents,
-  createTicketAtCheckin,
   reconcileMissingTicketsForDate,
   mergeOpenTicketsByClient,
   fetchUnbilledDroppedLines,
@@ -246,6 +246,24 @@ export default function RegisterScreen() {
   const [pendingViewShift, setPendingViewShift] = useState<Shift | null>(null);
   const [showClockModal, setShowClockModal] = useState(false);
   const [showGiftLookup, setShowGiftLookup] = useState(false);
+  // Ticket just created by "+ GIFT CARD": TicketModal opens its gift modal on mount.
+  const [autoGiftTicketId, setAutoGiftTicketId] = useState<string | null>(null);
+
+  async function handleNewGiftCard() {
+    const t = await createTicketAtCheckin({
+      queueEntryId: null,
+      appointmentId: null,
+      clientName: 'Walk-in',
+      primaryManicuristId: null,
+      primaryManicuristName: '',
+      primaryManicuristColor: '#9ca3af',
+      items: [],
+    });
+    if (!t) return;
+    await refresh();
+    setAutoGiftTicketId(t.id);
+    setOpenTicket(t);
+  }
 
   const [sortKey, setSortKey] = useState<SortKey>('time');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
@@ -282,22 +300,6 @@ export default function RegisterScreen() {
   const openTickets = useMemo(() => tickets.filter((t) => t.status === 'open'), [tickets]);
   const closedTickets = useMemo(() => tickets.filter((t) => t.status === 'closed'), [tickets]);
   const voidedTickets = useMemo(() => tickets.filter((t) => t.status === 'voided'), [tickets]);
-
-  async function handleNewBlank() {
-    const created = await createTicketAtCheckin({
-      queueEntryId: null,
-      appointmentId: null,
-      clientName: 'Walk-in',
-      primaryManicuristId: null,
-      primaryManicuristName: '',
-      primaryManicuristColor: '#9ca3af',
-      items: [],
-    });
-    if (created) {
-      await refresh();
-      setOpenTicket(created);
-    }
-  }
 
   function shiftDate(days: number) {
     const d = new Date(dateLA + 'T12:00:00');
@@ -385,16 +387,18 @@ export default function RegisterScreen() {
               </button>
             )}
             {/* Dismissing the START THE DAY overlay is for BROWSING, not for
-                ringing up. handleNewBlank never referenced the shift, so
+                ringing up. handleNewGiftCard never references the shift, so
                 without this the X would quietly hand back the exact thing the
                 overlay exists to prevent: a ticket against an uncounted
                 drawer. Today-only (needsShiftOpen), so past dates are
                 unaffected. */}
-            <button onClick={handleNewBlank}
+            <button
+              onClick={() => { void handleNewGiftCard(); }}
               disabled={needsShiftOpen}
               title={needsShiftOpen ? 'Open the shift before ringing up a ticket' : undefined}
-              className="h-12 px-4 flex items-center gap-2 rounded-lg border border-yellow-400 bg-yellow-50 text-yellow-700 hover:bg-yellow-100 hover:border-yellow-500 font-mono text-sm font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-yellow-50 disabled:hover:border-yellow-400">
-              + NEW TICKET
+              className="h-12 px-4 flex items-center gap-2 rounded-lg border border-yellow-400 bg-yellow-50 text-yellow-700 hover:bg-yellow-100 hover:border-yellow-500 font-mono text-sm font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-yellow-50 disabled:hover:border-yellow-400"
+            >
+              + GIFT CARD
             </button>
             <button
               onClick={() => setShowGiftLookup(true)}
@@ -507,7 +511,8 @@ export default function RegisterScreen() {
       {openTicket && (
         <TicketModal
           ticket={openTicket}
-          onClose={() => { setOpenTicket(null); void refresh(true); void refreshShift(); }}
+          autoOpenGift={openTicket.id === autoGiftTicketId}
+          onClose={() => { setOpenTicket(null); setAutoGiftTicketId(null); void refresh(true); void refreshShift(); }}
           onChanged={(saved) => setOpenTicket(saved)}
         />
       )}

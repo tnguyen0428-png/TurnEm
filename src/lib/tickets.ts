@@ -954,6 +954,9 @@ export async function reconcileMissingTicketsForDate(
       .map((r) => (r.queue_entry_id ? getVisitId(r.queue_entry_id) : null))
       .filter((v): v is string => !!v),
   );
+  // Ticket ids for the date: a `${ticketId}-add-${staff}` row (a service rung
+  // on a ticket with no queue visit) belongs to that ticket already.
+  const ticketIds = new Set(existingRows.map((r) => r.id));
 
   // Lookup maps for the "is there already an open ticket for this client?"
   // check. Phone wins when both sides have one, then case-insensitive name.
@@ -1001,6 +1004,9 @@ export async function reconcileMissingTicketsForDate(
     if (!c.manicuristId) continue;          // can't credit a ticket without staff
     const visitId = getVisitId(c.id);
     if (existingByVisitId.has(visitId)) continue; // already linked to a ticket via the visit
+    // `${ticketId}-add-${staff}`: the "visit" IS that ticket, so there is
+    // nothing to append or create (Dec 13–14 phantom tickets #21/#39/#45/#50).
+    if (ticketIds.has(visitId) && c.id.startsWith(`${visitId}-add-`)) continue;
 
     // Re-key guard. The check above asks "is a ticket keyed to the id this work
     // carries NOW?" — which misses whenever the visit was re-keyed after its
@@ -3005,6 +3011,16 @@ export async function reconcileTicketItemsFromCompleted(
 
 // void ticket --------------------------------------------------------------
 
+/** true / false = the ticket exists or not; null = lookup failed. */
+export async function ticketIdExists(id: string): Promise<boolean | null> {
+  const { data, error } = await supabase.from('tickets').select('id').eq('id', id).maybeSingle();
+  if (error) {
+    console.warn('[tickets] ticketIdExists:', error.message);
+    return null;
+  }
+  return !!data;
+}
+
 /**
  * The completed_services rows a void of `ticketId` is allowed to touch.
  *
@@ -3159,9 +3175,26 @@ export async function voidTicket(
   // The no-lines case the prefix behaviour originally existed for (the
   // cashier removed every line before voiding) is already covered inside the
   // RPC — its `mine` CTE unions the visit-prefix rows itself.
-  const { resolved: scopeResolved, ids: scopedIds } =
+  const { resolved: scopeResolved, ids: rpcIds } =
     await completedServiceIdsForTicketVoid(ticketId);
-  const useLineScope = scopeResolved;
+  let scopedIds = rpcIds;
+  let useLineScope = scopeResolved;
+  // A ticket with no queue visit keys its added services' turn rows on its
+  // OWN id (`${ticketId}-add-${staff}`, TicketModal). The RPC scopes by visit
+  // and by line ids, so it can't see them; add them here (Dec 13–14 #20/#38/
+  // #43/#48: voiding the ticket left the tech's turn credited).
+  if (!visitId) {
+    const { data: addRows, error: addErr } = await supabase
+      .from('completed_services')
+      .select('id')
+      .like('id', `${ticketId}-add-%`);
+    if (addErr) console.warn('[tickets] voidTicket ticket-add rows:', addErr.message);
+    const addIds = ((addRows ?? []) as Array<{ id: string }>).map((r) => r.id);
+    if (addIds.length > 0) {
+      scopedIds = Array.from(new Set([...scopedIds, ...addIds]));
+      useLineScope = true;
+    }
+  }
 
   // Every manicurist whose credit this void touches, collected before the rows
   // are deleted (afterwards there is nothing left to read them from) so the
