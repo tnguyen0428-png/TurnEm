@@ -1,5 +1,5 @@
 import { createContext, useContext, useReducer, useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from 'react';
-import { appendItemsToTicket, backfillTicketAppointment, backfillTicketStaff, cleanupDuplicateLinesForEntry, completedServiceIdsForTicketVoid, createTicketAtCheckin, fetchTicketByLineQueueEntry, fetchTicketByQueueEntry, findOpenTicketForClient, getVisitId, isWalkInBlockBacked, removeOrphanTicketLines, removeTicketLinesByEntryPrefix, syncEntryToTicket, voidTicket } from '../lib/tickets';
+import { appendItemsToTicket, backfillTicketAppointment, backfillTicketStaff, cleanupDuplicateLinesForEntry, completedServiceIdsForTicketVoid, createTicketAtCheckin, fetchTicketByLineQueueEntry, fetchTicketByQueueEntry, findOpenTicketForClient, getVisitId, isWalkInBlockBacked, removeOrphanTicketLines, removeTicketLinesByEntryPrefix, syncEntryToTicket, ticketIdExists, voidTicket } from '../lib/tickets';
 import type { AppState, Manicurist, QueueEntry, ServiceRequest, ServiceType, Appointment, SalonService, ServiceCategory, TurnCriteria, CalendarDay, DailyHistory, CompletedEntry, StaffScheduleEntry, StaffScheduleOverride, StaffTimeOff } from '../types';
 import type { AppAction } from './actions';
 import { appReducer, INITIAL_STATE } from './reducer';
@@ -3380,6 +3380,13 @@ async function syncCompleted(
       // existing ticket and fall into the "append with allowDuplicates"
       // path on every re-mount.
       const visitId = getVisitId(c.id);
+      // `${ticketId}-add-${staff}`: a service rung on a ticket with no queue
+      // visit (TicketModal falls back to the ticket's own id). The "visit" here
+      // IS that ticket, so there is nothing to create or append: doing so
+      // duplicated the line onto the client's open ticket or spawned a new
+      // ticket (Dec 13–14: #20→#21, #38→#39, #43→#45, #48→#50). A failed
+      // lookup (null) falls through to the old behaviour.
+      if (c.id.startsWith(`${visitId}-add-`) && (await ticketIdExists(visitId)) === true) continue;
       try {
         await backfillTicketStaff(visitId, c.manicuristId, c.manicuristName, c.manicuristColor);
       } catch (err) {
