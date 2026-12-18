@@ -37,24 +37,38 @@ interface SelectedService {
   durationAdjustment: number;
 }
 
+// Salon hours. A booking must START inside [OPEN, CLOSE). Matches the
+// appointment book grid (AppointmentBookView START_HOUR / END_HOUR).
+const SALON_OPEN_HOUR = 8;   // 8 AM
+const SALON_CLOSE_HOUR = 20; // 8 PM
+
+/** True when a 24-hour "HH:MM" string starts inside salon hours. */
+function isWithinSalonHours(hhmm: string): boolean {
+  const [h, m] = hhmm.split(':').map((n) => parseInt(n, 10));
+  if (isNaN(h) || isNaN(m)) return false;
+  const mins = h * 60 + m;
+  return mins >= SALON_OPEN_HOUR * 60 && mins < SALON_CLOSE_HOUR * 60;
+}
+
 // Parse a free-form time string ("130", "11", "9:30 am", "1330") into the
 // canonical 24-hour "HH:MM" string the rest of the app expects.
 //
-// Salon hours are 8 AM to 8 PM, so when no AM/PM is given we auto-assign:
-//   hours 1-7   → PM (1 PM…7 PM)
-//   hour  8-11  → AM (8 AM…11 AM)
+// The salon is only open 8 AM to 8 PM, so AM/PM is decided by the hour and
+// never by what was typed after it — a typed "am"/"pm" is ignored:
+//   hours 8-11  → AM (8 AM…11 AM)
 //   hour  12    → 12 PM (noon)
-//   hours 13-23 → already 24-hour, kept as-is
-// Returns null when the string can't be interpreted.
+//   hours 1-7   → PM (1 PM…7 PM)
+//   hours 13-19 → already 24-hour, kept as-is
+// Anything else (0, 20-23, "8 pm") is outside salon hours and returns null,
+// as does a string that can't be interpreted. This is what stops bookings
+// like Mandy Thompson's "1:30 AM" on 2026-12-13 (Tony 2026-12-18): a stray
+// "a" after the time, or re-saving a booking whose box showed "1:30 AM",
+// used to store 01:30 and the client never showed on the book.
 function parseTimeInput(raw: string): string | null {
   if (!raw) return null;
   const s = raw.trim().toLowerCase();
   if (!s) return null;
 
-  // Honor explicit AM/PM suffix if present
-  let forced: 'am' | 'pm' | null = null;
-  if (/p\.?m?\.?$/.test(s)) forced = 'pm';
-  else if (/a\.?m?\.?$/.test(s)) forced = 'am';
   const body = s.replace(/[ap]\.?m?\.?$/, '').trim();
 
   let h: number;
@@ -81,18 +95,26 @@ function parseTimeInput(raw: string): string | null {
   }
   if (isNaN(h) || isNaN(m) || m < 0 || m >= 60) return null;
 
-  if (forced === 'am') {
-    if (h === 12) h = 0;
-  } else if (forced === 'pm') {
-    if (h < 12) h += 12;
-  } else {
-    // Auto: 1-7 → PM (salon closed in early morning), 8-12 stay (8 AM–12 PM),
-    // 13+ already 24-hour.
-    if (h >= 1 && h <= 7) h += 12;
-  }
+  // 1-7 → PM (salon is closed in the early morning); 8-12 stay as-is
+  // (8 AM–12 PM); 13+ is already 24-hour.
+  if (h >= 1 && h <= 7) h += 12;
   if (h < 0 || h > 23) return null;
 
-  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  const hhmm = String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+  return isWithinSalonHours(hhmm) ? hhmm : null;
+}
+
+/**
+ * Fix a stored early-morning time that was meant as afternoon (01:30 →
+ * 13:30, 00:00 → 12:00), the way the time box now reads it. Returns the time
+ * unchanged when it is already inside hours, or null when it can't be placed
+ * (e.g. 21:00 — a real late time, not an AM/PM slip).
+ */
+function toSalonHours(hhmm: string): string | null {
+  if (isWithinSalonHours(hhmm)) return hhmm;
+  const [h, m] = hhmm.split(':').map((n) => parseInt(n, 10));
+  if (isNaN(h) || isNaN(m) || h >= 12) return null;
+  return parseTimeInput(String(h % 12 || 12) + ':' + String(m).padStart(2, '0'));
 }
 
 function formatTo12Hr(hhmm: string): string {
@@ -269,13 +291,16 @@ export default function AppointmentModal({ mode }: AppointmentModalProps) {
   // display and parse it on blur back into `time` (HH:MM 24-hour).
   const [timeRaw, setTimeRaw] = useState(formatTo12Hr(draft?.time ?? '10:00'));
   useEffect(() => { setTimeRaw(formatTo12Hr(time)); }, [time]);
+  const [timeError, setTimeError] = useState('');
   function commitTime() {
     const parsed = parseTimeInput(timeRaw);
     if (parsed) {
       setTime(parsed);
       setTimeRaw(formatTo12Hr(parsed));
+      setTimeError('');
     } else {
       setTimeRaw(formatTo12Hr(time));
+      setTimeError(timeRaw.trim() ? `"${timeRaw.trim()}" is outside salon hours (8 AM – 8 PM).` : '');
     }
   }
   const [notes, setNotes] = useState('');
@@ -420,7 +445,10 @@ export default function AppointmentModal({ mode }: AppointmentModalProps) {
       setClientLastName(_i === -1 ? '' : _s.slice(_i + 1).trim());
       setClientPhone(editing.clientPhone);
       setDate(editing.date);
-      setTime(editing.time);
+      // An old booking saved at e.g. 01:30 (an AM/PM slip) opens at 1:30 PM,
+      // so saving it lands it on the book. One that can't be placed keeps its
+      // time and is blocked at save until the receptionist picks a new one.
+      setTime(toSalonHours(editing.time) ?? editing.time);
       setNotes(editing.notes);
       // Edit mode: look up the customer by phone so we can detect when
       // this appointment's note matches the customer's permanent note,
@@ -811,6 +839,12 @@ export default function AppointmentModal({ mode }: AppointmentModalProps) {
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (selectedServices.length === 0) return;
+    // Never save a booking outside salon hours: it lands off the book's grid
+    // and the client is never seen (Mandy Thompson, 2026-12-13, at 01:30).
+    if (!isWithinSalonHours(time)) {
+      setTimeError(`${formatTo12Hr(time)} is outside salon hours (8 AM – 8 PM). Pick a time inside hours.`);
+      return;
+    }
 
     // Receptionist confirmation gate: if the booking would land on an
     // already-occupied column at the target time, ask before committing.
@@ -1874,6 +1908,9 @@ export default function AppointmentModal({ mode }: AppointmentModalProps) {
               required
               className="w-full px-4 py-3 rounded-xl border border-gray-200 font-mono text-base text-gray-900 placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-pink-200 focus:border-pink-300 transition-all"
             />
+            {timeError && (
+              <p className="mt-1 font-mono text-xs text-red-500">{timeError}</p>
+            )}
           </div>
         </div>
 
