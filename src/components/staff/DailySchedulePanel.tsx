@@ -80,13 +80,13 @@ function safeFormatTime(t: string | null): string {
   return formatTimeOfDay(`${m[1].padStart(2, '0')}:${m[2]}`);
 }
 
-/** Aqua nails bar logo — served from /public so Vite handles asset URLs. */
-function AquaSalonLogo() {
+/** Onsen Nails logo — served from /public so Vite handles asset URLs. */
+function SalonLogo() {
   return (
     <img
-      src="/AQUA_logo_FINAL.jpg"
-      alt="Aqua Nails Bar"
-      className="h-20 w-auto object-contain"
+      src="/Onsen_logo.jpg"
+      alt="Onsen Nails"
+      className="h-16 w-auto max-w-full object-contain"
     />
   );
 }
@@ -322,7 +322,7 @@ export default function DailySchedulePanel({ manicuristId }: DailySchedulePanelP
             </div>
 
             <div className="flex flex-col items-center gap-2 mt-2 mb-6">
-              <AquaSalonLogo />
+              <SalonLogo />
               <p className="font-mono text-xs text-gray-500 tracking-wide">{todayLabel}</p>
             </div>
 
