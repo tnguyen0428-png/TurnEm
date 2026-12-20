@@ -59,7 +59,9 @@ export function printReceipt(ticket: Ticket): void {
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((it) => {
       const qty = it.quantity > 1 ? ` × ${it.quantity}` : '';
-      const staffStr = it.staff1Name
+      // A redo line names the manicurist being charged back: that's internal,
+      // so the customer's receipt shows only the line and its amount.
+      const staffStr = it.staff1Name && it.kind !== 'redo'
         ? `<div class="staff">${escapeHtml(it.staff1Name)}${it.staff2Name ? ' + ' + escapeHtml(it.staff2Name) : ''}</div>`
         : '';
       const discStr = it.discountCents > 0

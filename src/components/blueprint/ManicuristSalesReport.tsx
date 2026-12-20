@@ -34,11 +34,12 @@ interface ServiceLine {
   extCents: number;
 }
 
-function lineExt(it: TicketItem | { unitPriceCents: number; quantity: number; discountCents: number }) {
+function lineExt(it: TicketItem | { unitPriceCents: number; quantity: number; discountCents: number; kind?: string }) {
   return computeLineExt({
     unitPriceCents: it.unitPriceCents,
     quantity: it.quantity,
     discountCents: it.discountCents,
+    kind: it.kind,
   });
 }
 
@@ -100,7 +101,10 @@ export default function ManicuristSalesReport() {
 
     for (const t of closed) {
       for (const it of t.items) {
-        if (it.kind !== 'service') continue;
+        // Redo lines are deductions charged to the manicurist whose work was
+        // redone: they come off Sales but are not a service performed.
+        const isRedo = it.kind === 'redo';
+        if (it.kind !== 'service' && !isRedo) continue;
         if (it.staff1Id && receptionistIds.has(it.staff1Id)) continue;
         const ext = lineExt(it);
         const k = keyFor(it.staff1Id, it.staff1Name);
@@ -114,7 +118,7 @@ export default function ManicuristSalesReport() {
           };
           rowMap.set(k, row);
         }
-        row.serviceCount += 1;
+        if (!isRedo) row.serviceCount += 1;
         row.grossCents += ext;
 
         let lines = linesMap.get(k);
@@ -124,7 +128,7 @@ export default function ManicuristSalesReport() {
           ticketNumber: t.ticketNumber,
           businessDate: t.businessDate,
           clientName: t.clientName || 'Walk-in',
-          serviceName: it.name,
+          serviceName: isRedo && !/^redo/i.test(it.name) ? `Redo: ${it.name}` : it.name,
           extCents: ext,
         });
       }
