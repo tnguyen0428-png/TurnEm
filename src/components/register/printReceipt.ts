@@ -13,12 +13,12 @@
 import { formatMoneyCents } from '../../lib/tickets';
 import type { Ticket } from '../../types';
 
-// Customer-facing salon branding (the AQUA nails bar logo lives in
-// public/AQUA_logo_FINAL.jpg and is served from the site root in
-// production). The TurnEm internal logo isn't used on receipts.
-const SALON_NAME = 'AQUA';
-const SALON_LINE_2 = 'nails bar';
-const LOGO_URL = '/AQUA_logo_FINAL.jpg';
+// Customer-facing salon branding (the Onsen Nails logo lives in
+// public/Onsen_logo.jpg and is served from the site root in production).
+// The TurnEm internal logo isn't used on receipts.
+const SALON_NAME = 'ONSEN';
+const SALON_LINE_2 = 'nails';
+const LOGO_URL = '/Onsen_logo.jpg';
 const THANK_YOU = 'THANK YOU — PLEASE COME AGAIN!';
 const FOOTER = 'www.aquanailsbar.com';
 
@@ -119,9 +119,9 @@ export function printReceipt(ticket: Ticket): void {
      a fallback when the image fails to load (controlled by the
      .show-fallback class added in the img onerror handler). */
   .logo { text-align: center; margin: 0.25rem 0 0.75rem; }
-  .logo img { max-height: 110px; max-width: 90%; display: inline-block; }
+  .logo img { max-height: 90px; max-width: 90%; display: inline-block; }
   .salon, .salon-sub { display: none; text-align: center; }
-  .show-fallback .salon { display: block; font-size: 1.4rem; font-weight: bold; letter-spacing: 0.2em; color: #2dd4cc; }
+  .show-fallback .salon { display: block; font-size: 1.4rem; font-weight: bold; letter-spacing: 0.2em; color: #b8975a; }
   .show-fallback .salon-sub { display: block; font-size: 1rem; color: #555; margin-bottom: 0.75rem; letter-spacing: 0.05em; }
   .meta { font-size: 0.9rem; margin: 0.75rem 0; }
   .meta div { margin: 0.2rem 0; }
