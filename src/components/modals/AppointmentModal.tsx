@@ -2367,18 +2367,18 @@ function MatchedCustomerBanner({
       })
       .join('');
     // Same salon branding as the register receipt (printReceipt.ts) — the
-    // AQUA nails bar logo lives in public/AQUA_logo_FINAL.jpg. Falls back to
+    // Onsen Nails logo lives in public/Onsen_logo.jpg. Falls back to
     // text if the image fails to load.
-    const LOGO_URL = '/AQUA_logo_FINAL.jpg';
+    const LOGO_URL = '/Onsen_logo.jpg';
     const html = `<!doctype html>
 <html><head><meta charset="utf-8"/>
 <title>Upcoming Appointments — ${esc(displayCustomerName(customer))}</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; padding: 32px; color: #111827; }
   .logo { text-align: center; margin: 0 0 16px; }
-  .logo img { max-height: 110px; max-width: 90%; display: inline-block; }
+  .logo img { max-height: 90px; max-width: 90%; display: inline-block; }
   .salon, .salon-sub { display: none; text-align: center; }
-  .show-fallback .salon { display: block; font-size: 1.6rem; font-weight: bold; letter-spacing: 0.2em; color: #2dd4cc; }
+  .show-fallback .salon { display: block; font-size: 1.6rem; font-weight: bold; letter-spacing: 0.2em; color: #b8975a; }
   .show-fallback .salon-sub { display: block; font-size: 1rem; color: #555; margin-bottom: 0.5rem; letter-spacing: 0.05em; }
   h1 { font-size: 22px; margin: 0 0 4px 0; }
   .meta { color: #6b7280; font-size: 13px; margin-bottom: 24px; }
@@ -2390,9 +2390,9 @@ function MatchedCustomerBanner({
   @media print { body { padding: 16px; } }
 </style></head>
 <body>
-<div class="logo"><img src="${LOGO_URL}" alt="AQUA" onerror="this.style.display='none'; document.body.classList.add('show-fallback');" /></div>
-<div class="salon">AQUA</div>
-<div class="salon-sub">nails bar</div>
+<div class="logo"><img src="${LOGO_URL}" alt="ONSEN" onerror="this.style.display='none'; document.body.classList.add('show-fallback');" /></div>
+<div class="salon">ONSEN</div>
+<div class="salon-sub">nails</div>
 <h1>${esc(displayCustomerName(customer))}</h1>
 <div class="meta">${esc(customer.phone || 'no phone on file')} · ${openAppointments.length} upcoming appointment${openAppointments.length === 1 ? '' : 's'}</div>
 ${rows
