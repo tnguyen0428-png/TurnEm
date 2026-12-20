@@ -646,16 +646,16 @@ export default function SalesReport() {
                               <div
                                 key={it.id}
                                 className={`grid grid-cols-[40px_1fr_1fr_70px_90px_90px_100px] gap-2 px-3 py-2 border-b border-gray-50 last:border-b-0 items-center ${
-                                  idx % 2 === 1 ? 'bg-gray-50' : ''
+                                  it.kind === 'redo' ? 'bg-red-50 border-l-4 border-l-red-500' : idx % 2 === 1 ? 'bg-gray-50' : ''
                                 }`}
                               >
                                 <span className="font-mono text-xs text-gray-700 text-right">{it.quantity}</span>
-                                <span className="font-mono text-xs text-gray-800 truncate">{it.name}</span>
-                                <span className="font-mono text-xs text-gray-700 truncate">{it.staff1Name || '—'}</span>
-                                <span className="font-mono text-xs text-gray-700 text-right">{formatMoney(it.unitPriceCents)}</span>
+                                <span className={`font-mono text-xs truncate ${it.kind === 'redo' ? 'text-red-700 font-semibold' : 'text-gray-800'}`}>{it.name}</span>
+                                <span className={`font-mono text-xs truncate ${it.kind === 'redo' ? 'text-red-700' : 'text-gray-700'}`}>{it.staff1Name || '—'}</span>
+                                <span className={`font-mono text-xs text-right ${it.kind === 'redo' ? 'text-red-600' : 'text-gray-700'}`}>{formatMoney(it.unitPriceCents)}</span>
                                 <span className="font-mono text-xs text-red-600 text-right">{it.discountCents > 0 ? `-${formatMoney(it.discountCents)}` : '—'}</span>
-                                <span className="font-mono text-xs font-semibold text-gray-900 text-right">{formatMoney(it.extPriceCents)}</span>
-                                <span className="font-mono text-[10px] tracking-wider text-gray-400 text-right uppercase">{it.kind}</span>
+                                <span className={`font-mono text-xs font-semibold text-right ${it.kind === 'redo' ? 'text-red-600' : 'text-gray-900'}`}>{formatMoney(it.extPriceCents)}</span>
+                                <span className={`font-mono text-[10px] tracking-wider text-right uppercase ${it.kind === 'redo' ? 'text-red-600 font-bold' : 'text-gray-400'}`}>{it.kind}</span>
                               </div>
                             ))
                           )}

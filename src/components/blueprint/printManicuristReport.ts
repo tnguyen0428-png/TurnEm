@@ -13,6 +13,7 @@ export interface ManicuristPrintLine {
   clientName: string;
   serviceName: string;
   extCents: number;
+  isRedo?: boolean;
 }
 
 function escapeHtml(s: string): string {
@@ -54,7 +55,7 @@ export function printManicuristReport(params: {
       </thead>
       <tbody>
         ${day.lines.map((line) => `
-        <tr>
+        <tr${line.isRedo ? ' class="redo"' : ''}>
           <td>#${line.ticketNumber}</td>
           <td>${escapeHtml(line.clientName)}</td>
           <td>${escapeHtml(line.serviceName)}</td>
@@ -62,7 +63,7 @@ export function printManicuristReport(params: {
         </tr>`).join('')}
       </tbody>
     </table>
-    <div class="day-total">Day total (${day.lines.length}) <span>${formatMoney(day.subtotalCents)}</span></div>
+    <div class="day-total">Day total (${day.lines.filter((l) => !l.isRedo).length}) <span>${formatMoney(day.subtotalCents)}</span></div>
   `).join('');
 
   const html = `<!DOCTYPE html>
@@ -96,6 +97,7 @@ export function printManicuristReport(params: {
   td { padding: 0.35rem 0.4rem; vertical-align: top; }
   tr:nth-child(even) td { background: #f7f7f7; }
   .num { text-align: right; white-space: nowrap; }
+  tr.redo td { color: #dc2626; font-weight: 600; }
   th.num { text-align: right; }
   .day-total {
     display: flex; justify-content: space-between; font-weight: bold;
