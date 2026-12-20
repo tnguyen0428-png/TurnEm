@@ -32,6 +32,8 @@ interface ServiceLine {
   clientName: string;
   serviceName: string;
   extCents: number;
+  /** A refund/redo deduction (negative), shown in red. */
+  isRedo?: boolean;
 }
 
 function lineExt(it: TicketItem | { unitPriceCents: number; quantity: number; discountCents: number; kind?: string }) {
@@ -130,6 +132,7 @@ export default function ManicuristSalesReport() {
           clientName: t.clientName || 'Walk-in',
           serviceName: isRedo && !/^redo/i.test(it.name) ? `Redo: ${it.name}` : it.name,
           extCents: ext,
+          isRedo,
         });
       }
     }
@@ -247,13 +250,13 @@ export default function ManicuristSalesReport() {
                               <div
                                 key={`${line.ticketId}:${idx}`}
                                 className={`grid grid-cols-[70px_1fr_1fr_110px] gap-2 px-3 py-2 border-b border-gray-50 items-center transition-colors hover:bg-pink-100 active:bg-pink-100 ${
-                                  idx % 2 === 1 ? 'bg-gray-50' : ''
+                                  line.isRedo ? 'bg-red-50 border-l-4 border-l-red-500' : idx % 2 === 1 ? 'bg-gray-50' : ''
                                 }`}
                               >
-                                <span className="font-mono text-xs font-bold text-gray-800">#{line.ticketNumber}</span>
-                                <span className="font-mono text-xs text-gray-800 truncate">{line.clientName}</span>
-                                <span className="font-mono text-xs text-gray-700 truncate">{line.serviceName}</span>
-                                <span className="font-mono text-xs font-semibold text-gray-900 text-right">
+                                <span className={`font-mono text-xs font-bold ${line.isRedo ? 'text-red-700' : 'text-gray-800'}`}>#{line.ticketNumber}</span>
+                                <span className={`font-mono text-xs truncate ${line.isRedo ? 'text-red-700' : 'text-gray-800'}`}>{line.clientName}</span>
+                                <span className={`font-mono text-xs truncate ${line.isRedo ? 'text-red-700 font-semibold' : 'text-gray-700'}`}>{line.serviceName}</span>
+                                <span className={`font-mono text-xs font-semibold text-right ${line.isRedo ? 'text-red-600' : 'text-gray-900'}`}>
                                   {formatMoney(line.extCents)}
                                 </span>
                               </div>
@@ -264,7 +267,7 @@ export default function ManicuristSalesReport() {
                                 12px gray as every price above it. */}
                             <div className="flex items-center justify-between px-3 py-2 bg-pink-50 border-t border-pink-100">
                               <span className="font-mono text-[11px] tracking-wider font-semibold text-pink-600 uppercase">
-                                Day total ({day.lines.length})
+                                Day total ({day.lines.filter((l) => !l.isRedo).length})
                               </span>
                               <span className="font-mono text-lg font-bold text-pink-600">
                                 {formatMoney(day.subtotalCents)}
