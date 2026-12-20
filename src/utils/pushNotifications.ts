@@ -183,7 +183,7 @@ export async function sendPushNotification(
   customBody?: string
 ): Promise<{ success: boolean; error?: string; debug?: string }> {
   try {
-    const title = 'TurnEM - Aqua Team';
+    const title = 'TurnEM - Onsen Team';
     const defaultBody = `Hi ${manicuristName}, it's your turn! Client: ${clientName} | Service: ${service}. Please head to your station.`;
     // Substitute {name}, {client}, {service} placeholders in the custom body so
     // staff can write templates in any language. Case-insensitive match.
