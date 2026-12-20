@@ -20,7 +20,7 @@ const SALON_NAME = 'ONSEN';
 const SALON_LINE_2 = 'nails';
 const LOGO_URL = '/Onsen_logo.jpg';
 const THANK_YOU = 'THANK YOU — PLEASE COME AGAIN!';
-const FOOTER = 'www.aquanailsbar.com';
+const FOOTER = 'www.onsennails.com';
 
 function methodLabel(m: string): string {
   if (m === 'cash') return 'Cash';
