@@ -399,8 +399,30 @@ export async function nextGiftCardSerial(): Promise<string> {
 
 // ── pricing math ─────────────────────────────────────────────────────────────
 
-export function computeLineExt(line: { unitPriceCents: number; quantity: number; discountCents: number }): number {
-  return Math.max(0, line.unitPriceCents * line.quantity - line.discountCents);
+export function computeLineExt(line: { unitPriceCents: number; quantity: number; discountCents: number; kind?: string }): number {
+  const raw = line.unitPriceCents * line.quantity - line.discountCents;
+  // A redo line is a deduction charged back to the manicurist whose work was
+  // redone, so it is meant to be negative. Every other line floors at $0.
+  if (line.kind === 'redo') return Math.min(0, raw);
+  return Math.max(0, raw);
+}
+
+/** Subtotal of raw ticket_items rows, with the same per-line rules as
+ *  computeLineExt (redo lines count negative). */
+export function sumItemRowsCents(
+  rows: Array<{ unit_price_cents: number; quantity: number; discount_cents: number; kind?: string | null }>,
+): number {
+  return rows.reduce(
+    (s, it) =>
+      s +
+      computeLineExt({
+        unitPriceCents: it.unit_price_cents,
+        quantity: it.quantity,
+        discountCents: it.discount_cents,
+        kind: it.kind ?? undefined,
+      }),
+    0,
+  );
 }
 
 // ── line identity (phantom-duplicate prevention) ─────────────────────────────
@@ -2339,10 +2361,11 @@ export async function syncEntryToTicket(
   // Recompute subtotal + total from current items.
   const { data: freshItems } = await supabase
     .from('ticket_items')
-    .select('unit_price_cents, quantity, discount_cents')
+    .select('unit_price_cents, quantity, discount_cents, kind')
     .eq('ticket_id', ticket.id);
-  const subtotal = ((freshItems ?? []) as Array<{ unit_price_cents: number; quantity: number; discount_cents: number }>)
-    .reduce((s, it) => s + Math.max(0, it.unit_price_cents * it.quantity - it.discount_cents), 0);
+  const subtotal = sumItemRowsCents(
+    (freshItems ?? []) as Array<{ unit_price_cents: number; quantity: number; discount_cents: number; kind: string }>,
+  );
   const total = Math.max(
     0,
     subtotal - (ticket.discount_cents ?? 0) + (ticket.tax_cents ?? 0) + (ticket.tip_cents ?? 0),
@@ -2713,18 +2736,10 @@ export async function updateOpenTicket(input: UpdateOpenTicketInput): Promise<Ti
   {
     const { data } = await supabase
       .from('ticket_items')
-      .select('unit_price_cents, quantity, discount_cents')
+      .select('unit_price_cents, quantity, discount_cents, kind')
       .eq('ticket_id', input.ticketId);
-    subtotalCents = (data ?? []).reduce(
-      (s, it) =>
-        s +
-        Math.max(
-          0,
-          (it as { unit_price_cents: number; quantity: number; discount_cents: number }).unit_price_cents *
-            (it as { quantity: number }).quantity -
-            (it as { discount_cents: number }).discount_cents,
-        ),
-      0,
+    subtotalCents = sumItemRowsCents(
+      (data ?? []) as Array<{ unit_price_cents: number; quantity: number; discount_cents: number; kind: string }>,
     );
   }
 
@@ -3803,10 +3818,11 @@ export async function cleanupDuplicateLinesForEntry(
   // Recompute the ticket's subtotal/total from the surviving items.
   const { data: freshItems } = await supabase
     .from('ticket_items')
-    .select('unit_price_cents, quantity, discount_cents')
+    .select('unit_price_cents, quantity, discount_cents, kind')
     .eq('ticket_id', ticket.id);
-  const subtotal = ((freshItems ?? []) as Array<{ unit_price_cents: number; quantity: number; discount_cents: number }>)
-    .reduce((s, it) => s + Math.max(0, it.unit_price_cents * it.quantity - it.discount_cents), 0);
+  const subtotal = sumItemRowsCents(
+    (freshItems ?? []) as Array<{ unit_price_cents: number; quantity: number; discount_cents: number; kind: string }>,
+  );
   const total = Math.max(
     0,
     subtotal - (ticket.discount_cents ?? 0) + (ticket.tax_cents ?? 0) + (ticket.tip_cents ?? 0),
@@ -3884,4 +3900,55 @@ export async function resolveDroppedLine(id: number): Promise<boolean> {
     return false;
   }
   return true;
+}
+
+// ── refund / redo deductions ─────────────────────────────────────────────────
+
+export interface RedoDeduction {
+  itemId: string;
+  ticketId: string;
+  ticketNumber: number;
+  businessDate: string;
+  name: string;
+  cents: number; // negative
+}
+
+/**
+ * Redo deduction lines (kind='redo') charged to one manicurist on the given
+ * business dates. Voided tickets are excluded; open and closed both count, the
+ * same as the Staff Portal's service amounts.
+ */
+export async function fetchRedoDeductions(staffId: string, dates: string[]): Promise<RedoDeduction[]> {
+  if (!staffId || dates.length === 0) return [];
+  const { data: tRows, error: tErr } = await supabase
+    .from('tickets')
+    .select('id, ticket_number, business_date')
+    .in('business_date', dates)
+    .in('status', ['open', 'closed']);
+  if (tErr) { console.error('[tickets] fetchRedoDeductions tickets:', tErr.message); return []; }
+  const byId = new Map<string, { ticket_number: number; business_date: string }>();
+  for (const t of (tRows ?? []) as Array<{ id: string; ticket_number: number; business_date: string }>) {
+    byId.set(t.id, t);
+  }
+  if (byId.size === 0) return [];
+  const { data: iRows, error: iErr } = await supabase
+    .from('ticket_items')
+    .select('id, ticket_id, name, ext_price_cents')
+    .eq('kind', 'redo')
+    .eq('staff1_id', staffId)
+    .in('ticket_id', Array.from(byId.keys()));
+  if (iErr) { console.error('[tickets] fetchRedoDeductions items:', iErr.message); return []; }
+  return ((iRows ?? []) as Array<{ id: string; ticket_id: string; name: string; ext_price_cents: number }>)
+    .map((i) => {
+      const t = byId.get(i.ticket_id)!;
+      return {
+        itemId: i.id,
+        ticketId: i.ticket_id,
+        ticketNumber: t.ticket_number,
+        businessDate: t.business_date,
+        name: i.name,
+        cents: i.ext_price_cents,
+      };
+    })
+    .sort((a, b) => a.businessDate.localeCompare(b.businessDate) || a.ticketNumber - b.ticketNumber);
 }

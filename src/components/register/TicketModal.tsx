@@ -18,7 +18,7 @@
 // parseDollarsToCents on blur.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Gift, Plus, Trash2, X } from 'lucide-react';
+import { Gift, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import {
   computeLineExt,
@@ -39,6 +39,7 @@ import {
 } from '../../lib/tickets';
 import { fetchOpenShift } from '../../lib/shifts';
 import GiftCardSaleModal from './GiftCardSaleModal';
+import RedoModal, { type RedoLineInput } from './RedoModal';
 import GiftRedeemModal from './GiftRedeemModal';
 import ReceptionistPinGate from '../shared/ReceptionistPinGate';
 import { recordEdit } from '../../lib/editAudit';
@@ -76,7 +77,7 @@ interface DraftLine {
   priceEdited?: boolean;
   discountInput: string;    // free-text dollar input (discount per line)
   quantity: number;
-  kind: 'service' | 'retail' | 'discount' | 'gift_card_sale';
+  kind: 'service' | 'retail' | 'discount' | 'gift_card_sale' | 'redo';
   // Snapshot of the original ticket_items.queue_entry_id so the visit link
   // survives the delete+reinsert cycle in updateOpenTicket. Without this
   // queue_entry_id ends up null after the first save and the
@@ -389,6 +390,7 @@ export default function TicketModal({
             unitPriceCents: parseDollarsToCents(l.priceInput),
             quantity: l.quantity,
             discountCents: parseDollarsToCents(l.discountInput),
+            kind: l.kind,
           }),
         0,
       ),
@@ -444,6 +446,9 @@ export default function TicketModal({
     const alreadyOnTicket = new Set<string>();
     if (ticket.primaryManicuristId) alreadyOnTicket.add(ticket.primaryManicuristId);
     for (const l of lines) {
+      // A redo deduction names someone who is usually NOT working today; it
+      // must not make them pickable on the ticket's service lines.
+      if (l.kind === 'redo') continue;
       if (l.staff1Id) alreadyOnTicket.add(l.staff1Id);
       if (l.staff2Id) alreadyOnTicket.add(l.staff2Id);
     }
@@ -461,6 +466,17 @@ export default function TicketModal({
       .filter((m) => alreadyOnTicket.has(m.id) || (!deskOnly(m) && !notHere(m)))
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [state.manicurists, ticket.primaryManicuristId, ticket.status, lines]);
+
+  // Staff a redo deduction can be charged to: everyone who does services,
+  // clocked in or not. The manicurist whose work is being redone is often not
+  // working today, so the open-ticket "clocked-in only" filter must not apply.
+  const redoStaffChoices = useMemo(
+    () =>
+      [...state.manicurists]
+        .filter((m) => !(m.isReceptionist && (m.skills?.length ?? 0) === 0))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [state.manicurists],
+  );
   function manicuristById(id: string | null) {
     return id ? state.manicurists.find((m) => m.id === id) ?? null : null;
   }
@@ -707,6 +723,7 @@ export default function TicketModal({
     setLines((prev) => prev.map((l, i) => (i === idx ? { ...l, ...patch } : l)));
     if (
       before &&
+      before.kind === 'service' &&
       !before.existingId &&
       patch.staff1Id !== undefined &&
       patch.staff1Id !== null &&
@@ -911,6 +928,33 @@ export default function TicketModal({
         discountInput: '0.00',
         quantity: 1,
         kind: 'gift_card_sale',
+      },
+    ]);
+  }
+
+  /**
+   * Add a refund/redo deduction line: a negative amount charged to the
+   * manicurist whose earlier work had to be redone. No queue entry, no turn —
+   * it only comes off that manicurist's money for the day.
+   */
+  const [showRedoModal, setShowRedoModal] = useState(false);
+  function addRedoLine(input: RedoLineInput) {
+    setLines((prev) => [
+      ...prev,
+      {
+        serviceId: null,
+        name: `Redo: ${input.note}`,
+        staff1Id: input.staff.id,
+        staff1Name: input.staff.name,
+        staff1Color: input.staff.color,
+        staff2Id: null,
+        staff2Name: '',
+        staff2Color: '#9ca3af',
+        priceInput: (-input.amountCents / 100).toFixed(2),
+        discountInput: '0.00',
+        quantity: 1,
+        kind: 'redo',
+        queueEntryId: null,
       },
     ]);
   }
@@ -3336,18 +3380,24 @@ export default function TicketModal({
                         unitPriceCents: parseDollarsToCents(line.priceInput),
                         quantity: line.quantity,
                         discountCents: parseDollarsToCents(line.discountInput),
+                        kind: line.kind,
                       });
+                      const isRedo = line.kind === 'redo';
                       const isService = line.kind === 'service';
                       if (isService) svcN += 1;
                       const badgeNumber = isService ? svcN : null;
                       return (
                         <div
                           key={idx}
-                          className="grid grid-cols-[46px_60px_1fr_130px_90px_90px_36px_30px] gap-2 items-center px-3 py-1 border-b border-gray-100 last:border-b-0"
+                          className={`grid grid-cols-[46px_60px_1fr_130px_90px_90px_36px_30px] gap-2 items-center px-3 py-1 border-b border-gray-100 last:border-b-0 ${isRedo ? 'bg-red-50' : ''}`}
                         >
                           {badgeNumber !== null ? (
                             <span className="justify-self-center w-7 h-7 rounded-full border-2 border-red-500 text-red-600 font-mono text-base font-bold flex items-center justify-center">
                               {badgeNumber}
+                            </span>
+                          ) : isRedo ? (
+                            <span title="Refund / redo deduction" className="justify-self-center text-red-600">
+                              <RotateCcw size={18} />
                             </span>
                           ) : (
                             <span />
@@ -3355,7 +3405,7 @@ export default function TicketModal({
                           <input
                             type="number" min={1} step={1} value={line.quantity}
                             onChange={(e) => updateLine(idx, { quantity: Math.max(1, parseInt(e.target.value || '1', 10)) })}
-                            disabled={!canEdit}
+                            disabled={!canEdit || isRedo}
                             className="h-11 px-1.5 rounded-md border border-transparent text-gray-900 hover:border-gray-300 focus:border-gray-500 font-mono text-base text-center focus:outline-none disabled:bg-gray-100 disabled:text-gray-700"
                           />
                           {/* Service name + per-line SWAP dropdown.
@@ -3472,21 +3522,26 @@ export default function TicketModal({
                                 a gift card and has since left) — otherwise the
                                 select has no matching option and reads "—",
                                 hiding who rang the sale up. */}
-                            {line.staff1Id && !manicurists.some((m) => m.id === line.staff1Id) && (
+                            {line.staff1Id && !(isRedo ? redoStaffChoices : manicurists).some((m) => m.id === line.staff1Id) && (
                               <option value={line.staff1Id}>{line.staff1Name || 'Former staff'}</option>
                             )}
-                            {manicurists.map((m) => (
+                            {(isRedo ? redoStaffChoices : manicurists).map((m) => (
                               <option key={m.id} value={m.id}>{m.name}</option>
                             ))}
                           </select>
                           <input
                             type="text" inputMode="decimal" value={line.priceInput}
                             onChange={(e) => updateLine(idx, { priceInput: e.target.value, priceEdited: true })}
-                            onBlur={(e) => updateLine(idx, { priceInput: (parseDollarsToCents(e.target.value) / 100).toFixed(2) })}
+                            onBlur={(e) => {
+                              const c = parseDollarsToCents(e.target.value);
+                              // A redo line is always a deduction: keep it negative
+                              // even if the cashier types the amount without a minus.
+                              updateLine(idx, { priceInput: ((isRedo ? -Math.abs(c) : c) / 100).toFixed(2) });
+                            }}
                             disabled={!canEdit}
-                            className="h-11 px-1.5 rounded-md border border-transparent text-gray-900 hover:border-gray-300 focus:border-gray-500 font-mono text-base text-right focus:outline-none disabled:bg-gray-100 disabled:text-gray-700"
+                            className={`h-11 px-1.5 rounded-md border border-transparent ${isRedo ? 'text-red-600' : 'text-gray-900'} hover:border-gray-300 focus:border-gray-500 font-mono text-base text-right focus:outline-none disabled:bg-gray-100 disabled:text-gray-700`}
                           />
-                          <span className="px-1.5 font-mono text-base font-semibold text-gray-900 text-right">
+                          <span className={`px-1.5 font-mono text-base font-semibold text-right ${isRedo ? 'text-red-600' : 'text-gray-900'}`}>
                             {formatMoneyCents(ext)}
                           </span>
                           {isService ? (
@@ -3519,7 +3574,7 @@ export default function TicketModal({
 
                 {/* Add line */}
                 {canEdit && (
-                  <div className="grid grid-cols-3 gap-2 items-center px-3 py-2 bg-gray-100 border-t border-gray-200">
+                  <div className="grid grid-cols-4 gap-2 items-center px-3 py-2 bg-gray-100 border-t border-gray-200">
                     {isUnlinked ? (
                       // Empty cells keep GIFT in its usual right-hand slot and size.
                       <><span /><span /></>
@@ -3558,6 +3613,11 @@ export default function TicketModal({
                     <button onClick={() => { void openGiftModal(); }}
                       className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-pink-300 bg-pink-50 text-pink-800 hover:bg-pink-100 hover:border-pink-400 font-mono text-base font-semibold transition-colors">
                       <Plus size={16} /> <Gift size={18} /> GIFT
+                    </button>
+                    <button onClick={() => setShowRedoModal(true)}
+                      title="Refund / redo — deduct from the manicurist whose work was redone"
+                      className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 hover:border-red-400 font-mono text-base font-semibold transition-colors">
+                      <Plus size={16} /> <RotateCcw size={18} /> REDO
                     </button>
                   </div>
                 )}
@@ -3910,6 +3970,12 @@ canEdit && (
             const g = lines.find((l) => l.kind === 'gift_card_sale' && l.staff1Id);
             return g ? { id: g.staff1Id, name: g.staff1Name, color: g.staff1Color } : null;
           })()}
+        />
+      )}
+      {showRedoModal && (
+        <RedoModal
+          onClose={() => setShowRedoModal(false)}
+          onAdd={(input) => addRedoLine(input)}
         />
       )}
       {showGiftRedeem && (

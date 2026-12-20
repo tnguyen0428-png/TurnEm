@@ -147,7 +147,7 @@ export interface CompletedEntry {
 // (Staff1/Staff2) so split work can be tracked even when one ticket is paid.
 
 export type TicketStatus = 'open' | 'closed' | 'voided';
-export type TicketItemKind = 'service' | 'retail' | 'discount' | 'gift_card_sale';
+export type TicketItemKind = 'service' | 'retail' | 'discount' | 'gift_card_sale' | 'redo';
 export type PaymentMethod = 'cash' | 'visa_mc' | 'gift';
 export type ShiftStatus = 'open' | 'closed';
 export type ShiftMovementKind = 'pay_in' | 'pay_out';
@@ -164,7 +164,7 @@ export interface TicketItem {
   staff2Id: string | null;
   staff2Name: string;
   staff2Color: string;
-  unitPriceCents: number;       // can be negative for kind='discount'
+  unitPriceCents: number;       // negative for kind='discount' / 'redo'
   quantity: number;             // >= 1
   discountCents: number;        // per-line discount, positive
   extPriceCents: number;        // unit_price * qty - discount

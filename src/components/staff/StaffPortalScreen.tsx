@@ -11,6 +11,12 @@ import {
   unsubscribeFromPush,
 } from '../../utils/pushNotifications';
 import { formatTime, getLocalDateStr, getBusinessDayLA } from '../../utils/time';
+import { fetchRedoDeductions, type RedoDeduction } from '../../lib/tickets';
+
+/** "$45", or "-$30" when a redo deduction takes a total below zero. */
+function fmtWholeDollars(d: number): string {
+  return `${d < 0 ? '-' : ''}$${Math.abs(d).toFixed(0)}`;
+}
 import type { Manicurist, CompletedEntry } from '../../types';
 import DailySchedulePanel from './DailySchedulePanel';
 
@@ -157,6 +163,31 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
       });
   }, [selectedDate, isToday, initialManicurist.id]);
 
+  // Refund / redo deductions charged to this manicurist on the selected day
+  // (ticket lines of kind='redo'). They are not services and carry no turns;
+  // they only come off the day's money total. Live, so a redo rung up at the
+  // desk shows on the tech's phone right away.
+  const [dayRedos, setDayRedos] = useState<RedoDeduction[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      void fetchRedoDeductions(initialManicurist.id, [selectedDate]).then((rows) => {
+        if (!cancelled) setDayRedos(rows);
+      });
+    };
+    refresh();
+    const channel = supabase
+      .channel(`staff-redo-${initialManicurist.id}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'ticket_items' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, refresh)
+      .subscribe();
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(channel);
+    };
+  }, [selectedDate, initialManicurist.id]);
+  const dayRedoCents = dayRedos.reduce((s, r) => s + r.cents, 0);
+
   function shiftDate(days: number) {
     const d = new Date(selectedDate + 'T12:00:00');
     d.setDate(d.getDate() + days);
@@ -218,14 +249,18 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
       // archived priceCents snapshot alone. Without this the week and the day
       // view disagree on any archived row whose snapshot is null — 28.9% of
       // 2026-08-13, the day the close-timing race bit hardest.
-      const [{ data }, { data: tRows }] = await Promise.all([
+      const [{ data }, { data: tRows }, redos] = await Promise.all([
         supabase.from('daily_history').select('date, entries').in('date', days),
         supabase.from('tickets')
           .select('id, business_date, queue_entry_id')
           .in('business_date', days)
           .in('status', ['open', 'closed']),
+        fetchRedoDeductions(initialManicurist.id, days),
       ]);
       if (cancelled) return;
+      // Redo deductions per day, in dollars (negative).
+      const redoByDate = new Map<string, number>();
+      for (const r of redos) redoByDate.set(r.businessDate, (redoByDate.get(r.businessDate) ?? 0) + r.cents / 100);
 
       const visitByTicket = new Map<string, { date: string; visit: string }>();
       for (const t of (tRows ?? []) as Array<{ id: string; business_date: string; queue_entry_id: string | null }>) {
@@ -298,10 +333,16 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
               turns += Number(e.turnValue) || 0;
               dollars += entryTotalDollars(e);
             }
+            dollars += redoByDate.get(date) ?? 0;
             return { date, services, dollars, turns };
           }
           const hit = byDate.get(date);
-          return { date, services: hit?.services ?? 0, dollars: hit?.dollars ?? 0, turns: hit?.turns ?? 0 };
+          return {
+            date,
+            services: hit?.services ?? 0,
+            dollars: (hit?.dollars ?? 0) + (redoByDate.get(date) ?? 0),
+            turns: hit?.turns ?? 0,
+          };
         }));
         setWeekLoading(false);
       }
@@ -1542,7 +1583,7 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
                         </p>
                       </div>
                       <span className="font-bebas text-xl text-gray-900 leading-none">
-                        ${r.dollars.toFixed(0)}
+                        {fmtWholeDollars(r.dollars)}
                       </span>
                     </button>
                   ))}
@@ -1562,7 +1603,7 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
                       </p>
                     </div>
                     <span className="font-bebas text-3xl text-pink-600 leading-none">
-                      ${weekRows.reduce((s, r) => s + r.dollars, 0).toFixed(0)}
+                      {fmtWholeDollars(weekRows.reduce((s, r) => s + r.dollars, 0))}
                     </span>
                   </div>
                 )}
@@ -1581,7 +1622,7 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
             // front desk's History screen, which still shows voided rows on
             // purpose: there the audit trail is the point.
             const entries = (isToday ? completedToday : historyEntries).filter((e) => !e.voided);
-            if (entries.length === 0) {
+            if (entries.length === 0 && dayRedos.length === 0) {
               return (
                 <div className="px-4 py-8 text-center">
                   <CheckCircle size={24} className="mx-auto text-gray-200 mb-2" />
@@ -1673,12 +1714,37 @@ export default function StaffPortalScreen({ manicurist: initialManicurist, onLog
                     </div>
                   );
                 })}
+                {dayRedos.map((r) => (
+                  <div key={r.itemId} className="px-4 py-3 flex items-center justify-between gap-3 bg-red-50/60">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-mono text-[9px] font-bold text-red-700 bg-red-100 border border-red-200 rounded-full px-1.5 py-0.5 tracking-wider">
+                          REDO
+                        </span>
+                        <span className="font-mono text-xs font-semibold text-gray-800 break-words">
+                          {r.name.replace(/^Redo:\s*/i, '')}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 mt-1">
+                        <span className="font-mono text-[10px] font-bold text-gray-700">#{r.ticketNumber}</span>
+                        <span className="font-mono text-[10px] font-semibold text-gray-500">no turns</span>
+                      </div>
+                    </div>
+                    <div className="flex-shrink-0 text-right">
+                      <p className="font-mono text-sm font-bold text-red-600 tabular-nums leading-none">
+                        -${Math.abs(r.cents / 100).toFixed(0)}
+                      </p>
+                    </div>
+                  </div>
+                ))}
                 <div className="px-4 py-3 flex items-center justify-between bg-gray-50">
                   <span className="font-mono text-xs font-bold tracking-wider uppercase text-gray-600">
                     Total
                   </span>
                   <span className="font-mono text-base font-bold text-gray-900 tabular-nums">
-                    ${entries.reduce((sum, e) => sum + (e.voided ? 0 : entryTotalDollars(e)), 0).toFixed(0)}
+                    {(() => {
+                      return fmtWholeDollars(entries.reduce((sum, e) => sum + (e.voided ? 0 : entryTotalDollars(e)), 0) + dayRedoCents / 100);
+                    })()}
                   </span>
                 </div>
               </div>

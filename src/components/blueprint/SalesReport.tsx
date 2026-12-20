@@ -122,7 +122,8 @@ export default function SalesReport() {
       taxCents += t.taxCents;
       discountCents += ticketDiscountTotalCents(t);
       for (const it of t.items) {
-        if (it.kind === 'service') serviceSalesCents += it.extPriceCents;
+        // A redo deduction takes back service money, so it nets against it.
+        if (it.kind === 'service' || it.kind === 'redo') serviceSalesCents += it.extPriceCents;
         else if (it.kind === 'gift_card_sale') giftSalesCents += it.extPriceCents;
       }
     }
