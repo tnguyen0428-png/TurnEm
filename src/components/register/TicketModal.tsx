@@ -3616,7 +3616,7 @@ export default function TicketModal({
                       <Plus size={16} /> <RotateCcw size={18} /> REDO
                     </button>
                     <button onClick={() => { void openGiftModal(); }}
-                      className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-pink-300 bg-pink-50 text-pink-800 hover:bg-pink-100 hover:border-pink-400 font-mono text-base font-semibold transition-colors">
+                      className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-yellow-400 bg-yellow-50 text-yellow-700 hover:bg-yellow-100 hover:border-yellow-500 font-mono text-base font-semibold transition-colors">
                       <Plus size={16} /> <Gift size={18} /> GIFT
                     </button>
                   </div>
