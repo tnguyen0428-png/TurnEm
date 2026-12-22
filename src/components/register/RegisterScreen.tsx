@@ -399,7 +399,7 @@ export default function RegisterScreen() {
               aria-label="Sell a new gift card"
               className="h-12 w-40 px-4 flex items-center justify-center gap-1.5 rounded-lg border border-yellow-400 bg-yellow-50 text-yellow-700 hover:bg-yellow-100 hover:border-yellow-500 font-mono text-lg font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-yellow-50 disabled:hover:border-yellow-400"
             >
-              + <Gift size={24} strokeWidth={2.25} />
+              + <Gift size={22} strokeWidth={2.25} /> <span className="text-sm">GIFT</span>
             </button>
             <button
               onClick={() => setShowGiftLookup(true)}
