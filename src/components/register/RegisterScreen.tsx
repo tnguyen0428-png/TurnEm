@@ -351,7 +351,7 @@ export default function RegisterScreen() {
             <button
               onClick={() => setShowClockModal(true)}
               title="Clock in / Clock out"
-              className="relative flex items-center justify-center h-12 w-[72px] rounded-lg border border-gray-200 bg-gradient-to-br from-amber-50 to-indigo-50 hover:from-amber-100 hover:to-indigo-100 text-gray-700"
+              className="relative flex items-center justify-center h-12 w-40 rounded-lg border border-gray-200 bg-gradient-to-br from-amber-50 to-indigo-50 hover:from-amber-100 hover:to-indigo-100 text-gray-700"
             >
               <Sun size={30} strokeWidth={2.25} className="text-amber-500 -mr-2" />
               <Moon size={26} strokeWidth={2.25} className="text-indigo-500" />
@@ -395,18 +395,19 @@ export default function RegisterScreen() {
             <button
               onClick={() => { void handleNewGiftCard(); }}
               disabled={needsShiftOpen}
-              title={needsShiftOpen ? 'Open the shift before ringing up a ticket' : undefined}
-              className="h-12 px-4 flex items-center gap-2 rounded-lg border border-yellow-400 bg-yellow-50 text-yellow-700 hover:bg-yellow-100 hover:border-yellow-500 font-mono text-sm font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-yellow-50 disabled:hover:border-yellow-400"
+              title={needsShiftOpen ? 'Open the shift before ringing up a ticket' : 'Sell a new gift card'}
+              aria-label="Sell a new gift card"
+              className="h-12 w-40 px-4 flex items-center justify-center gap-1.5 rounded-lg border border-yellow-400 bg-yellow-50 text-yellow-700 hover:bg-yellow-100 hover:border-yellow-500 font-mono text-lg font-bold transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-yellow-50 disabled:hover:border-yellow-400"
             >
-              + GIFT CARD
+              + <Gift size={22} strokeWidth={2.25} /> <span className="text-sm">GIFT</span>
             </button>
             <button
               onClick={() => setShowGiftLookup(true)}
               title="Gift certificate lookup"
               aria-label="Gift certificate lookup"
-              className="h-12 w-12 flex items-center justify-center rounded-lg border border-pink-300 bg-pink-50 text-pink-600 hover:bg-pink-100 hover:border-pink-400 transition-colors"
+              className="h-12 w-40 px-4 flex items-center justify-center rounded-lg border border-pink-300 bg-pink-50 text-pink-600 hover:bg-pink-100 hover:border-pink-400 font-mono text-sm font-bold transition-colors"
             >
-              <Gift size={24} strokeWidth={2.25} />
+              GIFT SEARCH
             </button>
           </div>
         </div>
