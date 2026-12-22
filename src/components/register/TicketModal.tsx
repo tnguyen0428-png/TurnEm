@@ -3610,14 +3610,14 @@ export default function TicketModal({
                       ))}
                     </select>
                     </>)}
-                    <button onClick={() => { void openGiftModal(); }}
-                      className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-pink-300 bg-pink-50 text-pink-800 hover:bg-pink-100 hover:border-pink-400 font-mono text-base font-semibold transition-colors">
-                      <Plus size={16} /> <Gift size={18} /> GIFT
-                    </button>
                     <button onClick={() => setShowRedoModal(true)}
                       title="Refund / redo — deduct from the manicurist whose work was redone"
                       className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-red-300 bg-red-50 text-red-700 hover:bg-red-100 hover:border-red-400 font-mono text-base font-semibold transition-colors">
                       <Plus size={16} /> <RotateCcw size={18} /> REDO
+                    </button>
+                    <button onClick={() => { void openGiftModal(); }}
+                      className="w-full h-11 flex items-center justify-center gap-1.5 px-2.5 rounded-lg border border-pink-300 bg-pink-50 text-pink-800 hover:bg-pink-100 hover:border-pink-400 font-mono text-base font-semibold transition-colors">
+                      <Plus size={16} /> <Gift size={18} /> GIFT
                     </button>
                   </div>
                 )}
