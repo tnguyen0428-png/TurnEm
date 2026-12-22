@@ -351,7 +351,7 @@ export default function RegisterScreen() {
             <button
               onClick={() => setShowClockModal(true)}
               title="Clock in / Clock out"
-              className="relative flex items-center justify-center h-12 w-[72px] rounded-lg border border-gray-200 bg-gradient-to-br from-amber-50 to-indigo-50 hover:from-amber-100 hover:to-indigo-100 text-gray-700"
+              className="relative flex items-center justify-center h-12 w-40 rounded-lg border border-gray-200 bg-gradient-to-br from-amber-50 to-indigo-50 hover:from-amber-100 hover:to-indigo-100 text-gray-700"
             >
               <Sun size={30} strokeWidth={2.25} className="text-amber-500 -mr-2" />
               <Moon size={26} strokeWidth={2.25} className="text-indigo-500" />
